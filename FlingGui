@@ -1,4 +1,4 @@
---// Fling Gui V40.0
+--// Fling Gui V35.5
   --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
@@ -2353,119 +2353,96 @@ local function yeet(targetPlayer, duration)
     return ok
 end
 
--- Режим 4: гибрид 1 и 2, с утроенной частотой тиков и посегментной
--- обработкой ошибок (не проверен в игре).
-local BLEND_OFFSETS = {
-    Vector3.new(0, 1.5, 0),
-    Vector3.new(0, -1.5, 0),
-    Vector3.new(2.25, 1.5, -2.25),
-    Vector3.new(-2.25, -1.5, 2.25),
+-- Режим 4: Click Fling (по схеме из чужого скрипта «Universal Click Fling Tool»).
+-- Каждый Stepped ставит root в точку цели со смещением вниз и задаёт ему
+-- огромную скорость вверх, потом возвращает персонажа на место. Не проверен в игре.
+local CLICK = {
+    Duration     = 8,     -- сек, как в оригинале, если duration не передан
+    LiftVelocity = 1e6,   -- скорость вверх у root, как в оригинале
+    OffsetScale  = 1e6,   -- множитель вертикального смещения, как в оригинале
+    MaxOffset    = 1e5,   -- потолок смещения в студах (не откалибровано)
+    FlungSpeed   = 1000,  -- цель с такой скоростью считается улетевшей (не откалибровано)
+    RestoreTime  = 0.5,   -- сек удержания на старой позиции, как в оригинале
+    DebugSteps   = 0,     -- >0: warn с первыми N значениями step (см. примечание в ответе)
 }
 
--- Три события кадра подряд вместо одного Heartbeat: втрое больше
--- CFrame-телепортов в единицу времени на той же физической частоте.
-local BLEND_SUBSTEPS = {"Stepped", "RenderStepped", "Heartbeat"}
-local BLEND_MAX_CONSECUTIVE_ERRORS = 5
-
-local function randomFlip()
-    return math.random(1, 2) == 1 and 0 or math.rad(180)
+-- Чистая функция: куда ставить root на этом тике.
+-- Формула смещения как в оригинале, но лидирование по скорости цели
+-- заменено на predictPosition (пинг), чтобы не опережать дважды.
+local function clickFlingCFrame(targetRoot, step)
+    local offset = CLICK.OffsetScale * step
+    if offset ~= offset then offset = 0 end -- NaN
+    offset = math.clamp(offset, -CLICK.MaxOffset, CLICK.MaxOffset)
+    return CFrame.new(predictPosition(targetRoot) - Vector3.new(0, offset, 0))
+        * targetRoot.CFrame.Rotation
 end
 
--- Один тик: пересчитывает root/anchor заново (переживает респаун,
--- смену Accessory и т.п.) и перепроверяет цель.
--- Возвращает true, пока можно продолжать, false — если пора остановиться
--- (цель ушла/умерла/улетела), и ничего не бросает наружу сама.
-local function blendTick(targetPlayer, step)
+local function clickFling(targetPlayer, duration)
     local character = localPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     local root = character and character:FindFirstChild("HumanoidRootPart")
-    if not (flingActive and character and humanoid and root and humanoid.Health > 0) then
-        return false, root, humanoid, character
-    end
-
     local targetCharacter = targetPlayer.Character
-    if not (targetPlayer.Parent == Players and targetCharacter) then
-        return false, root, humanoid, character
-    end
-
-    local targetRoot = targetCharacter:FindFirstChild("HumanoidRootPart")
-    if not targetRoot then return false, root, humanoid, character end
-
-    local targetHead = targetCharacter:FindFirstChild("Head")
-    local anchor = (targetHead and (targetRoot.Position - targetHead.Position).Magnitude > 5)
-        and targetHead or targetRoot
-
-    if anchor.AssemblyLinearVelocity.Magnitude > 500 then
-        return false, root, humanoid, character
-    end
-
-    root.CFrame = CFrame.new(predictPosition(anchor))
-        * CFrame.new(BLEND_OFFSETS[step])
-        * CFrame.Angles(randomFlip(), randomFlip(), randomFlip())
-    root.AssemblyLinearVelocity = Vector3.new(9e7, 9e8, 9e7)
-    root.AssemblyAngularVelocity = Vector3.new(9e8, 9e8, 9e8)
-    return true, root, humanoid, character
-end
-
-local function blendFling(targetPlayer, duration)
-    local character = localPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    if not (character and humanoid and root) then return false end
-    if not (targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")) then
-        return false
-    end
+    local targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+    if not (humanoid and root and targetRoot) then return false end
 
     if root.AssemblyLinearVelocity.Magnitude < 50 then
         getgenv().OldPos = root.CFrame
     end
+    getgenv().OldPos = getgenv().OldPos or root.CFrame
+    local oldPos = getgenv().OldPos
 
     local previousDestroyHeight = workspace.FallenPartsDestroyHeight
     workspace.FallenPartsDestroyHeight = 0/0
 
-    local bv = Instance.new("BodyVelocity")
-    bv.Name = "EpixVel"
-    bv.Velocity = Vector3.new(9e8, 9e8, 9e8)
-    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-    bv.Parent = root
-    humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-
-    local endTime = tick() + (duration or 2)
-    local step = 0
-    local consecutiveErrors = 0
-    local stopped = false
-
-    while not stopped and tick() < endTime do
-        for _, eventName in ipairs(BLEND_SUBSTEPS) do
-            step = step % #BLEND_OFFSETS + 1
-            local ok, alive = pcall(blendTick, targetPlayer, step)
-
-            if ok then
-                consecutiveErrors = 0
-                if not alive then
-                    stopped = true
-                    break
-                end
-            else
-                consecutiveErrors += 1
-                warn("blendFling tick: " .. tostring(alive))
-                if consecutiveErrors >= BLEND_MAX_CONSECUTIVE_ERRORS then
-                    stopped = true
-                    break
-                end
-            end
-
-            RunService[eventName]:Wait()
+    local debugLeft = CLICK.DebugSteps
+    local driver = RunService.Stepped:Connect(function(time)
+        -- Первый аргумент Stepped это время, а не dt, как и в оригинале.
+        local step = time - workspace.DistributedGameTime
+        if debugLeft > 0 then
+            debugLeft -= 1
+            warn("clickFling step = " .. tostring(step))
         end
+        if not (root.Parent and targetRoot.Parent) then return end
+        root.CFrame = clickFlingCFrame(targetRoot, step)
+        root.AssemblyLinearVelocity = Vector3.new(0, CLICK.LiftVelocity, 0)
+    end)
+
+    local endTime = tick() + (duration or CLICK.Duration)
+    local ok, err = pcall(function()
+        while flingActive
+            and tick() < endTime
+            and humanoid.Health > 0
+            and targetPlayer.Parent == Players
+            and targetPlayer.Character == targetCharacter
+            and targetRoot.Parent == targetCharacter
+            and targetRoot.AssemblyLinearVelocity.Magnitude < CLICK.FlungSpeed do
+            RunService.Heartbeat:Wait()
+        end
+    end)
+    driver:Disconnect()
+
+    -- Возврат: удерживаем старую позицию, затем сбрасываем физику якорем.
+    local restore = RunService.Stepped:Connect(function()
+        if root.Parent then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = oldPos
+        end
+    end)
+    task.wait(CLICK.RestoreTime)
+    if root.Parent then root.Anchored = true end
+    restore:Disconnect()
+    if root.Parent then
+        root.Anchored = false
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = oldPos
+        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
     end
 
-    bv:Destroy()
-    if humanoid.Parent then
-        humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-    end
     workspace.FallenPartsDestroyHeight = previousDestroyHeight
-    returnToOldPos(character, humanoid, root)
-    return true
+    if not ok then warn("clickFling: " .. tostring(err)) end
+    return ok
 end
 
 local function runFlingMode(player, duration)
@@ -2476,7 +2453,7 @@ local function runFlingMode(player, duration)
     elseif flingMode == 3 then
         yeet(player, duration)
     elseif flingMode == 4 then
-        blendFling(player, duration)
+        clickFling(player, duration)
     end
 end
 
@@ -2872,6 +2849,7 @@ local function updateSpeed()
 end
 
 coroutine.wrap(updateSpeed)()
+
 
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
 local thumbType = Enum.ThumbnailType.HeadShot
