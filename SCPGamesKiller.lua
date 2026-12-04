@@ -446,12 +446,19 @@ loadSelected()
 
 local playerButtons = {}
 
+-- === ОБНОВЛЕНИЕ СПИСКА ИГРОКОВ ===
+-- Пересобирает кнопки из актуального Players:GetPlayers().
+-- Вызывается: при PlayerAdded, PlayerRemoving, при открытии списка,
+-- и периодически из Heartbeat (на случай, если кто-то сменил ник/зашёл,
+-- а события не сработали — например, если список открыт и игрок зашёл).
 local function refreshPlayerList()
+    -- Чистим старые кнопки
     for _, btn in pairs(playerButtons) do
-        btn:Destroy()
+        if btn and btn.Parent then btn:Destroy() end
     end
     playerButtons = {}
 
+    -- Актуальный список игроков (без LocalPlayer)
     local players = {}
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer then
@@ -468,7 +475,7 @@ local function refreshPlayerList()
         btn.Position = UDim2.new(0, 0, 0, y)
         btn.BackgroundColor3 = selectedPlayers[key] and Color3.fromRGB(40, 140, 40) or Color3.new(0.3, 0.3, 0.3)
         btn.BackgroundTransparency = 0.35
-        btn.Text = p.Name
+        btn.Text = p.Name .. " (" .. p.DisplayName .. ")"
         btn.TextColor3 = Color3.new(1,1,1)
         btn.TextScaled = true
         btn.BorderSizePixel = 0
@@ -515,6 +522,17 @@ end)
 Players.PlayerRemoving:Connect(function()
     task.wait(0.2)
     refreshPlayerList()
+end)
+
+-- Периодическое обновление списка (раз в 1 сек), чтобы ловить
+-- изменения без событий и при открытом списке
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if listFrame.Visible then
+            refreshPlayerList()
+        end
+    end
 end)
 
 local function toggleList()
@@ -644,11 +662,8 @@ local function collectTargets()
 end
 
 -- === RENDER STEPPED KILL LOOP (v10.5) ===
--- Логика: на каждом RenderStepped вызываем Kill() заново для цели(ей).
--- Никакой заранее собранной очереди не фиксируем — цель пересобирается
--- каждый кадр из текущего состояния (all / nonfriends / ники / выбранные).
--- Это значит, что если цель поменяла ник, вышла, зашла — она автоматически
--- подхватывается/отбрасывается в реальном времени.
+-- На каждом RenderStepped заново собираем цели (all/nonfriends/ники/выбранные)
+-- и заново вызываем Kill() для каждой. Никакой фиксированной очереди.
 local killLoopConn    = nil
 local killLoopCounter = 0
 local killSuccessCount = 0
@@ -665,7 +680,7 @@ local function stopKillLoop()
 end
 
 local function killTick()
-    -- Пересобираем цели КАЖДЫЙ КАДР из живого состояния ввода/выбора
+    -- Пересобираем цели КАЖДЫЙ КАДР из живого состояния
     local currentTargets = collectTargets()
     if #currentTargets == 0 then
         status.Text = "Status: Kill loop — no players"
@@ -734,16 +749,21 @@ local function stopCrash()
 end
 
 local function crashTick()
-    if #targets == 0 then status.Text = "Status: No players"; return end
+    -- Тут тоже пересобираем цели каждый тик, чтобы учитывать новые заходы
+    targets = collectTargets()
+    if #targets == 0 then
+        status.Text = "Status: No players"
+        return
+    end
 
-    if currentIndex > #targets then 
-        currentIndex = 1 
+    if currentIndex > #targets then
+        currentIndex = 1
     end
 
     local p = targets[currentIndex]
 
     if p and p.Parent and p.Character then
-        local ok = Crash(p.Name, 5) 
+        local ok = Crash(p.Name, 5)
         status.Text = (ok and "Status: Crashing " or "Status: Fail ")
             .. p.Name .. " (" .. currentIndex .. "/" .. #targets .. ")"
     else
@@ -791,7 +811,7 @@ crashBtn.MouseButton1Click:Connect(function()
     if isCrashing then stopCrash() else startCrash() end
 end)
 
--- === KILL BUTTON: RenderStepped loop, функция Kill() вызывается заново каждый кадр ===
+-- === KILL BUTTON: RenderStepped loop, Kill() вызывается заново каждый кадр ===
 local killLoopActive = false
 
 killBtn.MouseButton1Click:Connect(function()
@@ -804,7 +824,6 @@ killBtn.MouseButton1Click:Connect(function()
         return
     end
 
-    -- Проверка целей
     local testTargets = collectTargets()
     if #testTargets == 0 then
         status.Text = "Status: No players found"
