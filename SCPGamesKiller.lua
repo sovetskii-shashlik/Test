@@ -643,68 +643,83 @@ local function collectTargets()
     return result
 end
 
--- === RENDER STEPPED KILL QUEUE (v10.5) ===
-local killQueue       = {}         -- список целей для убийства
-local killQueueIndex  = 1
+-- === RENDER STEPPED KILL LOOP (v10.5) ===
+-- Логика: на каждом RenderStepped вызываем Kill() заново для цели(ей).
+-- Никакой заранее собранной очереди не фиксируем — цель пересобирается
+-- каждый кадр из текущего состояния (all / nonfriends / ники / выбранные).
+-- Это значит, что если цель поменяла ник, вышла, зашла — она автоматически
+-- подхватывается/отбрасывается в реальном времени.
 local killLoopConn    = nil
-local killBatchSize   = 1          -- сколько вызовов Kill за один RenderStepped
-local killTotalQueued = 0
-local killDoneCount   = 0
+local killLoopCounter = 0
+local killSuccessCount = 0
+local killFailCount    = 0
 
 local function stopKillLoop()
     if killLoopConn then
         killLoopConn:Disconnect()
         killLoopConn = nil
     end
-    killQueue = {}
-    killQueueIndex = 1
-    killTotalQueued = 0
-    killDoneCount = 0
+    killLoopCounter = 0
+    killSuccessCount = 0
+    killFailCount = 0
 end
 
-local function processKillQueue()
-    if #killQueue == 0 or killQueueIndex > #killQueue then
-        stopKillLoop()
-        status.Text = "Status: Kill finished (" .. killDoneCount .. ")"
+local function killTick()
+    -- Пересобираем цели КАЖДЫЙ КАДР из живого состояния ввода/выбора
+    local currentTargets = collectTargets()
+    if #currentTargets == 0 then
+        status.Text = "Status: Kill loop — no players"
         return
     end
 
-    for _ = 1, killBatchSize do
-        if killQueueIndex > #killQueue then break end
-        local p = killQueue[killQueueIndex]
-        killQueueIndex += 1
+    local receivers = getAllAvailableReceivers()
+    if #receivers == 0 then
+        status.Text = "Status: Kill loop — no weapons!"
+        return
+    end
 
-        if p and p.Parent and p.Character then
-            local ok = Kill(p.Name, math.huge)
-            if ok then
-                killDoneCount += 1
-                status.Text = "Status: Kill " .. p.Name ..
-                    " (" .. killDoneCount .. "/" .. killTotalQueued .. ")"
-            else
-                status.Text = "Status: Kill skipped " .. p.Name ..
-                    " (" .. killDoneCount .. "/" .. killTotalQueued .. ")"
+    killLoopCounter += 1
+
+    -- Фильтр защищённых (для не-админов)
+    local allowed = {}
+    if isPlayerAdmin(LocalPlayer.Name) then
+        allowed = currentTargets
+    else
+        for _, p in ipairs(currentTargets) do
+            if not isPlayerProtected(p.Name) then
+                table.insert(allowed, p)
             end
         end
     end
-end
 
-local function queueKill(targetList)
-    stopKillLoop()
-    killQueue = targetList
-    killQueueIndex = 1
-    killTotalQueued = #targetList
-    killDoneCount = 0
-
-    if #killQueue == 0 then
-        status.Text = "Status: No players found"
+    if #allowed == 0 then
+        status.Text = "Status: Kill loop — all protected"
         return
     end
 
-    status.Text = "Status: Kill queued (" .. killTotalQueued .. ")"
-    killLoopConn = RunService.RenderStepped:Connect(processKillQueue)
+    -- Вызываем Kill() заново для КАЖДОЙ цели на этом кадре
+    for _, p in ipairs(allowed) do
+        local ok = Kill(p.Name, math.huge)
+        if ok then
+            killSuccessCount += 1
+        else
+            killFailCount += 1
+        end
+    end
+
+    status.Text = "Status: Kill tick #" .. killLoopCounter ..
+        " | OK:" .. killSuccessCount ..
+        " | Fail:" .. killFailCount ..
+        " | Targets:" .. #allowed
 end
 
--- === CRASH LOOP (без изменений) ===
+local function startKillLoop()
+    stopKillLoop()
+    killLoopConn = RunService.RenderStepped:Connect(killTick)
+    status.Text = "Status: Kill loop started"
+end
+
+-- === CRASH LOOP ===
 local isCrashing      = false
 local crashConn       = nil
 local targets         = {}
@@ -776,24 +791,24 @@ crashBtn.MouseButton1Click:Connect(function()
     if isCrashing then stopCrash() else startCrash() end
 end)
 
--- === KILL BUTTON: теперь через RenderStepped очередь ===
-killBtn.MouseButton1Click:Connect(function()
-    local found = collectTargets()
-    if #found == 0 then status.Text = "Status: No players found"; return end
+-- === KILL BUTTON: RenderStepped loop, функция Kill() вызывается заново каждый кадр ===
+local killLoopActive = false
 
-    -- фильтрация защищённых (для не-админов)
-    if not isPlayerAdmin(LocalPlayer.Name) then
-        local filtered = {}
-        for _, p in ipairs(found) do
-            if not isPlayerProtected(p.Name) then
-                table.insert(filtered, p)
-            end
-        end
-        if #filtered == 0 then
-            status.Text = "Status: All targets are protected"
-            return
-        end
-        found = filtered
+killBtn.MouseButton1Click:Connect(function()
+    if killLoopActive then
+        stopKillLoop()
+        killLoopActive = false
+        killBtn.Text = "Kill"
+        killBtn.BackgroundColor3 = Color3.fromRGB(120, 40, 40)
+        status.Text = "Status: Kill loop stopped"
+        return
+    end
+
+    -- Проверка целей
+    local testTargets = collectTargets()
+    if #testTargets == 0 then
+        status.Text = "Status: No players found"
+        return
     end
 
     if #getAllAvailableReceivers() == 0 then
@@ -801,7 +816,10 @@ killBtn.MouseButton1Click:Connect(function()
         return
     end
 
-    queueKill(found)
+    killLoopActive = true
+    killBtn.Text = "Stop Kill"
+    killBtn.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
+    startKillLoop()
 end)
 
 godBtn.MouseButton1Click:Connect(function()
@@ -889,6 +907,9 @@ end)
 LocalPlayer.CharacterRemoving:Connect(function()
     stopCrash()
     stopKillLoop()
+    killLoopActive = false
+    killBtn.Text = "Kill"
+    killBtn.BackgroundColor3 = Color3.fromRGB(120, 40, 40)
     status.Text = "Status: Character removed"
 end)
 
