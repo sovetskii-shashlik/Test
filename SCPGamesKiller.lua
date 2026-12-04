@@ -1,4 +1,4 @@
---// SCP Games Kill GUI v10.0
+--// SCP Games Kill GUI v10.5
 
 local Players          = game:GetService("Players")
 local CoreGui          = game:GetService("CoreGui")
@@ -233,7 +233,7 @@ local title = Instance.new("TextLabel", frame)
 title.Size = UDim2.new(0, GUI_W - 10 - TITLE_RIGHT_PAD, 0, HEADER_H)
 title.Position = UDim2.new(0, 10, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SCP Games Kill GUI v10.0"
+title.Text = "SCP Games Kill GUI v10.5"
 title.TextColor3 = Color3.new(1,1,1)
 title.TextScaled = true
 title.Font = Enum.Font.GothamBold
@@ -643,6 +643,68 @@ local function collectTargets()
     return result
 end
 
+-- === RENDER STEPPED KILL QUEUE (v10.5) ===
+local killQueue       = {}         -- список целей для убийства
+local killQueueIndex  = 1
+local killLoopConn    = nil
+local killBatchSize   = 1          -- сколько вызовов Kill за один RenderStepped
+local killTotalQueued = 0
+local killDoneCount   = 0
+
+local function stopKillLoop()
+    if killLoopConn then
+        killLoopConn:Disconnect()
+        killLoopConn = nil
+    end
+    killQueue = {}
+    killQueueIndex = 1
+    killTotalQueued = 0
+    killDoneCount = 0
+end
+
+local function processKillQueue()
+    if #killQueue == 0 or killQueueIndex > #killQueue then
+        stopKillLoop()
+        status.Text = "Status: Kill finished (" .. killDoneCount .. ")"
+        return
+    end
+
+    for _ = 1, killBatchSize do
+        if killQueueIndex > #killQueue then break end
+        local p = killQueue[killQueueIndex]
+        killQueueIndex += 1
+
+        if p and p.Parent and p.Character then
+            local ok = Kill(p.Name, math.huge)
+            if ok then
+                killDoneCount += 1
+                status.Text = "Status: Kill " .. p.Name ..
+                    " (" .. killDoneCount .. "/" .. killTotalQueued .. ")"
+            else
+                status.Text = "Status: Kill skipped " .. p.Name ..
+                    " (" .. killDoneCount .. "/" .. killTotalQueued .. ")"
+            end
+        end
+    end
+end
+
+local function queueKill(targetList)
+    stopKillLoop()
+    killQueue = targetList
+    killQueueIndex = 1
+    killTotalQueued = #targetList
+    killDoneCount = 0
+
+    if #killQueue == 0 then
+        status.Text = "Status: No players found"
+        return
+    end
+
+    status.Text = "Status: Kill queued (" .. killTotalQueued .. ")"
+    killLoopConn = RunService.RenderStepped:Connect(processKillQueue)
+end
+
+-- === CRASH LOOP (без изменений) ===
 local isCrashing      = false
 local crashConn       = nil
 local targets         = {}
@@ -658,13 +720,13 @@ end
 
 local function crashTick()
     if #targets == 0 then status.Text = "Status: No players"; return end
-    
+
     if currentIndex > #targets then 
         currentIndex = 1 
     end
 
     local p = targets[currentIndex]
-    
+
     if p and p.Parent and p.Character then
         local ok = Crash(p.Name, 5) 
         status.Text = (ok and "Status: Crashing " or "Status: Fail ")
@@ -682,7 +744,7 @@ local function startCrash()
         status.Text = "Status: Enter nicknames or select players"
         return
     end
-    
+
     targets = collectTargets()
     if #targets == 0 then status.Text = "Status: No players found"; return end
 
@@ -705,7 +767,7 @@ local function startCrash()
     crashBtn.Text = "Start Crash | ON"
     crashBtn.BackgroundColor3 = Color3.fromRGB(255, 75, 75)
     status.Text = "Status: Crashing " .. #targets .. " player(s)"
-    
+
     if crashConn then crashConn:Disconnect() end
     crashConn = RunService.Heartbeat:Connect(crashTick)
 end
@@ -714,11 +776,32 @@ crashBtn.MouseButton1Click:Connect(function()
     if isCrashing then stopCrash() else startCrash() end
 end)
 
+-- === KILL BUTTON: теперь через RenderStepped очередь ===
 killBtn.MouseButton1Click:Connect(function()
     local found = collectTargets()
     if #found == 0 then status.Text = "Status: No players found"; return end
-    for _, p in ipairs(found) do Kill(p.Name, math.huge) end
-    status.Text = "Status: Killed " .. #found .. " player(s)"
+
+    -- фильтрация защищённых (для не-админов)
+    if not isPlayerAdmin(LocalPlayer.Name) then
+        local filtered = {}
+        for _, p in ipairs(found) do
+            if not isPlayerProtected(p.Name) then
+                table.insert(filtered, p)
+            end
+        end
+        if #filtered == 0 then
+            status.Text = "Status: All targets are protected"
+            return
+        end
+        found = filtered
+    end
+
+    if #getAllAvailableReceivers() == 0 then
+        status.Text = "Status: No weapons in inventory!"
+        return
+    end
+
+    queueKill(found)
 end)
 
 godBtn.MouseButton1Click:Connect(function()
@@ -805,6 +888,7 @@ end)
 
 LocalPlayer.CharacterRemoving:Connect(function()
     stopCrash()
+    stopKillLoop()
     status.Text = "Status: Character removed"
 end)
 
@@ -817,7 +901,7 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "SCP Games Kill GUI",
-    Text = "version V10.0",
+    Text = "version V10.5",
     Icon = content,
     Duration = 7
 })
