@@ -446,19 +446,12 @@ loadSelected()
 
 local playerButtons = {}
 
--- === ОБНОВЛЕНИЕ СПИСКА ИГРОКОВ ===
--- Пересобирает кнопки из актуального Players:GetPlayers().
--- Вызывается: при PlayerAdded, PlayerRemoving, при открытии списка,
--- и периодически из Heartbeat (на случай, если кто-то сменил ник/зашёл,
--- а события не сработали — например, если список открыт и игрок зашёл).
 local function refreshPlayerList()
-    -- Чистим старые кнопки
     for _, btn in pairs(playerButtons) do
         if btn and btn.Parent then btn:Destroy() end
     end
     playerButtons = {}
 
-    -- Актуальный список игроков (без LocalPlayer)
     local players = {}
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer then
@@ -524,8 +517,7 @@ Players.PlayerRemoving:Connect(function()
     refreshPlayerList()
 end)
 
--- Периодическое обновление списка (раз в 1 сек), чтобы ловить
--- изменения без событий и при открытом списке
+-- Периодическое обновление списка (раз в 1 сек), если открыт
 task.spawn(function()
     while true do
         task.wait(1)
@@ -661,41 +653,37 @@ local function collectTargets()
     return result
 end
 
--- === RENDER STEPPED KILL LOOP (v10.5) ===
--- На каждом RenderStepped заново собираем цели (all/nonfriends/ники/выбранные)
--- и заново вызываем Kill() для каждой. Никакой фиксированной очереди.
-local killLoopConn    = nil
-local killLoopCounter = 0
-local killSuccessCount = 0
-local killFailCount    = 0
+-- === CRASH LOOP (v10.5): RenderStepped, Kill() заново каждый кадр ===
+local isCrashing   = false
+local crashConn    = nil
+local crashTickNum = 0
+local crashOK      = 0
+local crashFail    = 0
 
-local function stopKillLoop()
-    if killLoopConn then
-        killLoopConn:Disconnect()
-        killLoopConn = nil
-    end
-    killLoopCounter = 0
-    killSuccessCount = 0
-    killFailCount = 0
+local function stopCrash()
+    isCrashing = false
+    crashBtn.Text = "Start Crash | Off"
+    crashBtn.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+    status.Text = "Status: Stopped"
+    if crashConn then crashConn:Disconnect(); crashConn = nil end
+    crashTickNum = 0
+    crashOK = 0
+    crashFail = 0
 end
 
-local function killTick()
-    -- Пересобираем цели КАЖДЫЙ КАДР из живого состояния
+local function crashTick()
     local currentTargets = collectTargets()
     if #currentTargets == 0 then
-        status.Text = "Status: Kill loop — no players"
+        status.Text = "Status: Crash — no players"
         return
     end
 
     local receivers = getAllAvailableReceivers()
     if #receivers == 0 then
-        status.Text = "Status: Kill loop — no weapons!"
+        status.Text = "Status: Crash — no weapons!"
         return
     end
 
-    killLoopCounter += 1
-
-    -- Фильтр защищённых (для не-админов)
     local allowed = {}
     if isPlayerAdmin(LocalPlayer.Name) then
         allowed = currentTargets
@@ -708,68 +696,21 @@ local function killTick()
     end
 
     if #allowed == 0 then
-        status.Text = "Status: Kill loop — all protected"
+        status.Text = "Status: Crash — all protected"
         return
     end
 
-    -- Вызываем Kill() заново для КАЖДОЙ цели на этом кадре
+    crashTickNum += 1
+
     for _, p in ipairs(allowed) do
         local ok = Kill(p.Name, math.huge)
-        if ok then
-            killSuccessCount += 1
-        else
-            killFailCount += 1
-        end
+        if ok then crashOK += 1 else crashFail += 1 end
     end
 
-    status.Text = "Status: Kill tick #" .. killLoopCounter ..
-        " | OK:" .. killSuccessCount ..
-        " | Fail:" .. killFailCount ..
+    status.Text = "Status: Crash tick #" .. crashTickNum ..
+        " | OK:" .. crashOK ..
+        " | Fail:" .. crashFail ..
         " | Targets:" .. #allowed
-end
-
-local function startKillLoop()
-    stopKillLoop()
-    killLoopConn = RunService.RenderStepped:Connect(killTick)
-    status.Text = "Status: Kill loop started"
-end
-
--- === CRASH LOOP ===
-local isCrashing      = false
-local crashConn       = nil
-local targets         = {}
-local currentIndex    = 1
-
-local function stopCrash()
-    isCrashing = false
-    crashBtn.Text = "Start Crash | Off"
-    crashBtn.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
-    status.Text = "Status: Stopped"
-    if crashConn then crashConn:Disconnect(); crashConn = nil end
-end
-
-local function crashTick()
-    -- Тут тоже пересобираем цели каждый тик, чтобы учитывать новые заходы
-    targets = collectTargets()
-    if #targets == 0 then
-        status.Text = "Status: No players"
-        return
-    end
-
-    if currentIndex > #targets then
-        currentIndex = 1
-    end
-
-    local p = targets[currentIndex]
-
-    if p and p.Parent and p.Character then
-        local ok = Crash(p.Name, 5)
-        status.Text = (ok and "Status: Crashing " or "Status: Fail ")
-            .. p.Name .. " (" .. currentIndex .. "/" .. #targets .. ")"
-    else
-        status.Text = "Status: Player lost"
-    end
-    currentIndex += 1
 end
 
 local function startCrash()
@@ -780,11 +721,11 @@ local function startCrash()
         return
     end
 
-    targets = collectTargets()
-    if #targets == 0 then status.Text = "Status: No players found"; return end
+    local testTargets = collectTargets()
+    if #testTargets == 0 then status.Text = "Status: No players found"; return end
 
     if not isPlayerAdmin(LocalPlayer.Name) then
-        for _, p in ipairs(targets) do
+        for _, p in ipairs(testTargets) do
             if isPlayerProtected(p.Name) then
                 status.Text = "Status: DENIED — " .. p.Name .. " is protected"
                 return
@@ -797,48 +738,28 @@ local function startCrash()
         return
     end
 
-    currentIndex = 1
     isCrashing = true
+    crashTickNum = 0
+    crashOK = 0
+    crashFail = 0
     crashBtn.Text = "Start Crash | ON"
     crashBtn.BackgroundColor3 = Color3.fromRGB(255, 75, 75)
-    status.Text = "Status: Crashing " .. #targets .. " player(s)"
+    status.Text = "Status: Crashing (RenderStepped, live targets)"
 
     if crashConn then crashConn:Disconnect() end
-    crashConn = RunService.Heartbeat:Connect(crashTick)
+    crashConn = RunService.RenderStepped:Connect(crashTick)
 end
 
 crashBtn.MouseButton1Click:Connect(function()
     if isCrashing then stopCrash() else startCrash() end
 end)
 
--- === KILL BUTTON: RenderStepped loop, Kill() вызывается заново каждый кадр ===
-local killLoopActive = false
-
+-- === KILL BUTTON: как в оригинале v10.0 (одноразовый клик) ===
 killBtn.MouseButton1Click:Connect(function()
-    if killLoopActive then
-        stopKillLoop()
-        killLoopActive = false
-        killBtn.Text = "Kill"
-        killBtn.BackgroundColor3 = Color3.fromRGB(120, 40, 40)
-        status.Text = "Status: Kill loop stopped"
-        return
-    end
-
-    local testTargets = collectTargets()
-    if #testTargets == 0 then
-        status.Text = "Status: No players found"
-        return
-    end
-
-    if #getAllAvailableReceivers() == 0 then
-        status.Text = "Status: No weapons in inventory!"
-        return
-    end
-
-    killLoopActive = true
-    killBtn.Text = "Stop Kill"
-    killBtn.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
-    startKillLoop()
+    local found = collectTargets()
+    if #found == 0 then status.Text = "Status: No players found"; return end
+    for _, p in ipairs(found) do Kill(p.Name, math.huge) end
+    status.Text = "Status: Killed " .. #found .. " player(s)"
 end)
 
 godBtn.MouseButton1Click:Connect(function()
@@ -925,10 +846,6 @@ end)
 
 LocalPlayer.CharacterRemoving:Connect(function()
     stopCrash()
-    stopKillLoop()
-    killLoopActive = false
-    killBtn.Text = "Kill"
-    killBtn.BackgroundColor3 = Color3.fromRGB(120, 40, 40)
     status.Text = "Status: Character removed"
 end)
 
