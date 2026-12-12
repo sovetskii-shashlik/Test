@@ -1,42 +1,37 @@
---// Fling Gui V40.0
-  --// by prespeshnikShashlika
+--// Fling Gui V40.1 (refactored)
+--// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
+--
+-- РЕФАКТОРИНГ + ФИКСЫ: Q1, Q2, Q3, Q4, Q6, Q8, Q9, Q10 исправлены.
+-- Q5 и Q7 намеренно оставлены как в оригинале (см. комментарии в местах).
 
 workspace.FallenPartsDestroyHeight = 0/0
 
 game:GetService("CoreGui").RobloxGui["CoreScripts/NetworkPause"]:Destroy()
 
+----------------------------------------------------------------------
+-- СЕРВИСЫ
+----------------------------------------------------------------------
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local StarterGui = game:GetService("StarterGui")
+local CoreGui = game:GetService("CoreGui")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
 local localPlayer = Players.LocalPlayer
-local flingActive = false
-local hiddenfling = false
-local AntiFlingEnabled = false
-local AntiKillPartsEnabled = false
-local connection = nil
-local processedPlayers = {}
-local currentInput = ""
-local SteppedConnection = nil
-local isNoclipEnabled = false
-local flingMode = 1
-local autoEquipEnabled = false
-local autoEquipToolName = nil
-local autoEquipConnection = nil
 
--- =========================================================================
+----------------------------------------------------------------------
 -- Q10: антикики — в самом начале инициализации
--- =========================================================================
+----------------------------------------------------------------------
 local function enableAntiKick()
     if not hookmetamethod then
         warn("Your exploit does not support this anti-kick (missing hookmetamethod)")
         return false
     end
 
-    local lp = game:GetService("Players").LocalPlayer
+    local lp = Players.LocalPlayer
     if not lp then return false end
 
     local oldhmmi
@@ -64,22 +59,21 @@ local function enableAntiKick()
     return true
 end
 
+-- Q10: обёрнуто в pcall + проверку наличия необходимых функций экзекутора.
+-- Раньше вызывалось в конце и падало на необъявленном LocalClient.
 local function BypassAdonis()
-    -- Требует наличия filtergc / Hooks / REnv в экзекуторе.
-    -- Если их нет — тихо выходим, чтобы не спамить ошибками.
     if not (filtergc and Hooks and REnv and REnv.debug and REnv.debug.info) then
         return false
     end
 
     local ok, err = pcall(function()
         local Query = {
-            Constants = {" - On Xbox", " - On mobile", "_"};
+            Constants = { " - On Xbox", " - On mobile", "_" };
             IgnoreExecutor = true;
         }
 
         local Detected = filtergc("function", Query); Detected = Detected and Detected[1];
         if not Detected then
-            -- Раньше тут был LocalClient:Kick(...) с необъявленной переменной.
             return
         end
 
@@ -88,7 +82,7 @@ local function BypassAdonis()
 
         local a, b, c, d, e, f = REnv.debug.info(Detected, "slanf")
         local Jump = function(...)
-            local Args = {...}
+            local Args = { ... }
             if Args[1] == Detected and Args[2] == "slanf" then
                 return a, b, c, d, e, f
             end
@@ -100,6 +94,7 @@ local function BypassAdonis()
         iDetour:Enable()
         dDetour:Enable()
     end)
+
     if not ok then
         warn("BypassAdonis: " .. tostring(err))
         return false
@@ -110,11 +105,58 @@ end
 enableAntiKick()
 pcall(BypassAdonis)
 
--- =========================================================================
+----------------------------------------------------------------------
+-- КОНСТАНТЫ И ОБЩЕЕ СОСТОЯНИЕ
+----------------------------------------------------------------------
+local COLOR_OFF = Color3.fromRGB(60, 60, 60)
+local COLOR_ON = Color3.fromRGB(80, 20, 20)
+local WHITE = Color3.new(1, 1, 1)
 
+local flingActive = false
+local hiddenfling = false -- Touch Fling
+local AntiFlingEnabled = false
+local AntiKillPartsEnabled = false
+local isNoclipEnabled = false
+local flingMode = 1
+local currentInput = ""
+local processedPlayers = {}
+
+local SteppedConnection = nil -- noclip
+
+local autoEquipEnabled = false
+local autoEquipToolName = nil
+local autoEquipConnection = nil
+
+----------------------------------------------------------------------
+-- ХЕЛПЕРЫ
+----------------------------------------------------------------------
+local function notify(title, text, duration)
+    StarterGui:SetCore("SendNotification", {
+        Title = title,
+        Text = text,
+        Duration = duration or 2,
+    })
+end
+
+-- Кнопка-переключатель: "<label>: ON/OFF" + цвет. offText переопределяет текст "выключено".
+local function setToggle(button, label, on, offText)
+    button.Text = on and (label .. ": ON") or (offText or (label .. ": OFF"))
+    button.BackgroundColor3 = on and COLOR_ON or COLOR_OFF
+end
+
+local function addCorner(parent, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = parent
+    return corner
+end
+
+----------------------------------------------------------------------
+-- ИНТЕРФЕЙС: окно
+----------------------------------------------------------------------
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "FlingGUI"
-screenGui.Parent = game:GetService("CoreGui")
+screenGui.Parent = CoreGui
 
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, 200, 0, 320)
@@ -124,43 +166,36 @@ frame.BackgroundTransparency = 0.3
 frame.Parent = screenGui
 frame.Active = true
 frame.Draggable = true
-local dragDetector = Instance.new("UIDragDetector", frame)
+Instance.new("UIDragDetector", frame)
 
-local UICorner = Instance.new("UICorner")
-UICorner.CornerRadius = UDim.new(0, 8)
-UICorner.Parent = frame
+local frameCorner = addCorner(frame, 8)
 
-local toggleMinimizeBtn = Instance.new("TextButton")
-toggleMinimizeBtn.Size = UDim2.new(0, 20, 0, 20)
-toggleMinimizeBtn.Position = UDim2.new(1, -25, 0, 5)
-toggleMinimizeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-toggleMinimizeBtn.Text = "-"
-toggleMinimizeBtn.TextColor3 = Color3.new(1, 1, 1)
-toggleMinimizeBtn.TextSize = 14
-toggleMinimizeBtn.ZIndex = 2
-toggleMinimizeBtn.Parent = frame
+local function createHeaderButton(text, position)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0, 20, 0, 20)
+    button.Position = position
+    button.BackgroundColor3 = COLOR_OFF
+    button.Text = text
+    button.TextColor3 = WHITE
+    button.TextSize = 14
+    button.ZIndex = 2
+    button.Parent = frame
+    addCorner(button, 4)
+    return button
+end
 
-local togglePhaseBtn = Instance.new("TextButton")
-togglePhaseBtn.Size = UDim2.new(0, 20, 0, 20)
-togglePhaseBtn.Position = UDim2.new(0, 5, 0, 5)
-togglePhaseBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-togglePhaseBtn.Text = "1"
-togglePhaseBtn.TextColor3 = Color3.new(1, 1, 1)
-togglePhaseBtn.TextSize = 14
-togglePhaseBtn.ZIndex = 2
-togglePhaseBtn.Parent = frame
+local minimizeBtn = createHeaderButton("-", UDim2.new(1, -25, 0, 5))
+local pageBtn = createHeaderButton("1", UDim2.new(0, 5, 0, 5))
 
-local minimizeCorner = Instance.new("UICorner")
-minimizeCorner.CornerRadius = UDim.new(0, 4)
-minimizeCorner.Parent = toggleMinimizeBtn
-minimizeCorner:Clone().Parent = togglePhaseBtn
-
+----------------------------------------------------------------------
+-- ИНТЕРФЕЙС: заголовок с анимированным градиентом
+----------------------------------------------------------------------
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.Position = UDim2.new(0, 0, 0, 5)
 title.BackgroundTransparency = 1
 title.Text = "Fling GUI"
-title.TextColor3 = Color3.new(1, 1, 1)
+title.TextColor3 = WHITE
 title.Font = Enum.Font.GothamBold
 title.TextSize = 18
 title.Parent = frame
@@ -177,35 +212,31 @@ local function lerpColor(color1, color2, alpha)
 end
 
 local function animateTextGradient()
-    local duration = 2
     local steps = 60
-    local stepTime = duration / steps
-    local color1 = Color3.fromRGB(255, 255, 255)
-    local color2 = Color3.fromRGB(0, 0, 0)
+    local stepTime = 2 / steps
+    local white = Color3.fromRGB(255, 255, 255)
+    local black = Color3.fromRGB(0, 0, 0)
 
     while true do
-        for i = 0, steps do
-            local alpha = i / steps
-            textGradient.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, lerpColor(color1, color2, alpha)),
-                ColorSequenceKeypoint.new(1, lerpColor(color2, color1, alpha))
-            })
-            task.wait(stepTime)
-        end
-
-        for i = 0, steps do
-            local alpha = i / steps
-            textGradient.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, lerpColor(color2, color1, alpha)),
-                ColorSequenceKeypoint.new(1, lerpColor(color1, color2, alpha))
-            })
-            task.wait(stepTime)
+        for _, pair in ipairs({ { white, black }, { black, white } }) do
+            local from, to = pair[1], pair[2]
+            for i = 0, steps do
+                local alpha = i / steps
+                textGradient.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, lerpColor(from, to, alpha)),
+                    ColorSequenceKeypoint.new(1, lerpColor(to, from, alpha)),
+                })
+                task.wait(stepTime)
+            end
         end
     end
 end
 
 task.spawn(animateTextGradient)
 
+----------------------------------------------------------------------
+-- ИНТЕРФЕЙС: рамка-обводка, следует за окном
+----------------------------------------------------------------------
 local borderFrame = Instance.new("Frame")
 borderFrame.Size = frame.Size
 borderFrame.Position = frame.Position
@@ -214,7 +245,7 @@ borderFrame.AnchorPoint = frame.AnchorPoint
 borderFrame.ZIndex = frame.ZIndex - 1
 borderFrame.Parent = screenGui
 
-local borderCorner = frame.UICorner:Clone()
+local borderCorner = frameCorner:Clone()
 borderCorner.Parent = borderFrame
 
 local borderStroke = Instance.new("UIStroke")
@@ -223,6 +254,7 @@ borderStroke.LineJoinMode = Enum.LineJoinMode.Round
 borderStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 borderStroke.Parent = borderFrame
 
+-- Окно не выпускается за экран
 frame:GetPropertyChangedSignal("Position"):Connect(function()
     borderFrame.Position = frame.Position
     local screenSize = workspace.CurrentCamera.ViewportSize
@@ -250,10 +282,14 @@ frame:GetPropertyChangedSignal("Size"):Connect(function()
     borderFrame.Size = frame.Size
 end)
 
-frame.UICorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
-    borderCorner.CornerRadius = frame.UICorner.CornerRadius
+frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
+    borderCorner.CornerRadius = frameCorner.CornerRadius
 end)
 
+----------------------------------------------------------------------
+-- ИНТЕРФЕЙС: кнопки и поля
+----------------------------------------------------------------------
+-- Невидимая кнопка: разворачивает свёрнутое окно
 local invisibleExpandBtn = Instance.new("TextButton")
 invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
 invisibleExpandBtn.Position = UDim2.new(0, 0, 0, 0)
@@ -263,373 +299,175 @@ invisibleExpandBtn.TextTransparency = 1
 invisibleExpandBtn.Visible = false
 invisibleExpandBtn.Parent = frame
 
+-- Стандартная кнопка окна. y — вертикальная позиция, visible — видна ли сразу.
+local function createButton(text, y, visible)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0.9, 0, 0, 30)
+    button.Position = UDim2.new(0.05, 0, 0, y)
+    button.BackgroundColor3 = COLOR_OFF
+    button.Text = text
+    button.TextColor3 = WHITE
+    button.Visible = visible
+    button.Parent = frame
+    button.Font = Enum.Font.Sarpanch
+    button.TextSize = 16
+    addCorner(button, 6)
+    return button
+end
+
+-- Страницы 2-4: столбец кнопок, шаг 40 по вертикали, стартуют скрытыми
+local function createPage(labels)
+    local buttons = {}
+    for i, text in ipairs(labels) do
+        buttons[i] = createButton(text, 40 + (i - 1) * 40, false)
+    end
+    return buttons
+end
+
+-- Страница 1
 local inputBox = Instance.new("TextBox")
 inputBox.Size = UDim2.new(0.9, 0, 0, 30)
 inputBox.Position = UDim2.new(0.05, 0, 0, 40)
 inputBox.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 inputBox.Text = ""
 inputBox.PlaceholderText = "nickname, all, nonfriends"
-inputBox.TextColor3 = Color3.new(1, 1, 1)
+inputBox.TextColor3 = WHITE
 inputBox.ClearTextOnFocus = false
 inputBox.Parent = frame
-
 inputBox.TextScaled = false
 inputBox.TextSize = 14
 inputBox.Font = Enum.Font.Code
+addCorner(inputBox, 6)
 
-local inputCorner = Instance.new("UICorner")
-inputCorner.CornerRadius = UDim.new(0, 6)
-inputCorner.Parent = inputBox
-
-local toggleBtnContainer = Instance.new("Frame")
-toggleBtnContainer.Size = UDim2.new(0.9, 0, 0, 30)
-toggleBtnContainer.Position = UDim2.new(0.05, 0, 0, 80)
-toggleBtnContainer.BackgroundTransparency = 1
-toggleBtnContainer.Parent = frame
+local flingRow = Instance.new("Frame")
+flingRow.Size = UDim2.new(0.9, 0, 0, 30)
+flingRow.Position = UDim2.new(0.05, 0, 0, 80)
+flingRow.BackgroundTransparency = 1
+flingRow.Parent = frame
 
 local toggleBtnMode = Instance.new("TextButton")
 toggleBtnMode.Size = UDim2.new(0.25, 0, 1, 0)
 toggleBtnMode.Position = UDim2.new(0, 0, 0, 0)
-toggleBtnMode.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+toggleBtnMode.BackgroundColor3 = COLOR_OFF
 toggleBtnMode.Text = "1"
-toggleBtnMode.TextColor3 = Color3.new(1, 1, 1)
-toggleBtnMode.Parent = toggleBtnContainer
+toggleBtnMode.TextColor3 = WHITE
+toggleBtnMode.Parent = flingRow
+addCorner(toggleBtnMode, 6)
 
 local toggleBtnMain = Instance.new("TextButton")
 toggleBtnMain.Size = UDim2.new(0.75, 0, 1, 0)
 toggleBtnMain.Position = UDim2.new(0.25, 0, 0, 0)
-toggleBtnMain.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+toggleBtnMain.BackgroundColor3 = COLOR_OFF
 toggleBtnMain.Text = "Fling Players: OFF"
-toggleBtnMain.TextColor3 = Color3.new(1, 1, 1)
-toggleBtnMain.Parent = toggleBtnContainer
+toggleBtnMain.TextColor3 = WHITE
+toggleBtnMain.Parent = flingRow
 toggleBtnMain.Font = Enum.Font.Sarpanch
 toggleBtnMain.TextSize = 16
+addCorner(toggleBtnMain, 6)
 
-local touchFlingBtn = Instance.new("TextButton")
-touchFlingBtn.Size = UDim2.new(0.9, 0, 0, 30)
-touchFlingBtn.Position = UDim2.new(0.05, 0, 0, 120)
-touchFlingBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-touchFlingBtn.Text = "Touch Fling: OFF"
-touchFlingBtn.TextColor3 = Color3.new(1, 1, 1)
-touchFlingBtn.Parent = frame
-touchFlingBtn.Font = Enum.Font.Sarpanch
-touchFlingBtn.TextSize = 16
+local touchFlingBtn = createButton("Touch Fling: OFF", 120, true)
+local antiFlingBtn = createButton("Anti Fling: OFF", 160, true)
+local antiKillBtn = createButton("Anti Kill Parts: OFF", 200, true)
+local noclipBtn = createButton("Noclip: OFF", 240, true)
 
-local antiFlingBtn = Instance.new("TextButton")
-antiFlingBtn.Size = UDim2.new(0.9, 0, 0, 30)
-antiFlingBtn.Position = UDim2.new(0.05, 0, 0, 160)
-antiFlingBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-antiFlingBtn.Text = "Anti Fling: OFF"
-antiFlingBtn.TextColor3 = Color3.new(1, 1, 1)
-antiFlingBtn.Parent = frame
-antiFlingBtn.Font = Enum.Font.Sarpanch
-antiFlingBtn.TextSize = 16
+-- Страница 2
+local strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn =
+    table.unpack(createPage({
+        "Strength: OFF",
+        "Spawnpoint: OFF",
+        "Anti Slap: OFF",
+        "Xeno AntiFling: OFF",
+        "Infinite Position: OFF",
+        "NDS Anti Fall Damage: OFF",
+    }))
 
-local antiKillBtn = Instance.new("TextButton")
-antiKillBtn.Size = UDim2.new(0.9, 0, 0, 30)
-antiKillBtn.Position = UDim2.new(0.05, 0, 0, 200)
-antiKillBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-antiKillBtn.Text = "Anti Kill Parts: OFF"
-antiKillBtn.TextColor3 = Color3.new(1, 1, 1)
-antiKillBtn.Parent = frame
-antiKillBtn.Font = Enum.Font.Sarpanch
-antiKillBtn.TextSize = 16
+-- Страница 3
+local antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn =
+    table.unpack(createPage({
+        "Anti Sit: OFF",
+        "Anti Conveyor: OFF",
+        "FreeCam: OFF",
+        "Invis: OFF",
+        "Anti Ragdoll: OFF",
+        "Punch Fling",
+    }))
 
-local loadBtn = Instance.new("TextButton")
-loadBtn.Size = UDim2.new(0.9, 0, 0, 30)
-loadBtn.Position = UDim2.new(0.05, 0, 0, 240)
-loadBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-loadBtn.Text = "Noclip: OFF"
-loadBtn.TextColor3 = Color3.new(1, 1, 1)
-loadBtn.Parent = frame
-loadBtn.Font = Enum.Font.Sarpanch
-loadBtn.TextSize = 16
-
-local phase2Button1 = Instance.new("TextButton")
-phase2Button1.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button1.Position = UDim2.new(0.05, 0, 0, 40)
-phase2Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button1.Text = "Strength: OFF"
-phase2Button1.TextColor3 = Color3.new(1, 1, 1)
-phase2Button1.Visible = false
-phase2Button1.Parent = frame
-phase2Button1.Font = Enum.Font.Sarpanch
-phase2Button1.TextSize = 16
-
-local phase2Button2 = Instance.new("TextButton")
-phase2Button2.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button2.Position = UDim2.new(0.05, 0, 0, 80)
-phase2Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button2.Text = "Spawnpoint: OFF"
-phase2Button2.TextColor3 = Color3.new(1, 1, 1)
-phase2Button2.Visible = false
-phase2Button2.Parent = frame
-phase2Button2.Font = Enum.Font.Sarpanch
-phase2Button2.TextSize = 16
-
-local phase2Button3 = Instance.new("TextButton")
-phase2Button3.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button3.Position = UDim2.new(0.05, 0, 0, 120)
-phase2Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button3.Text = "Anti Slap: OFF"
-phase2Button3.TextColor3 = Color3.new(1, 1, 1)
-phase2Button3.Visible = false
-phase2Button3.Parent = frame
-phase2Button3.Font = Enum.Font.Sarpanch
-phase2Button3.TextSize = 16
-
-local phase2Button4 = Instance.new("TextButton")
-phase2Button4.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button4.Position = UDim2.new(0.05, 0, 0, 160)
-phase2Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button4.Text = "Xeno AntiFling: OFF"
-phase2Button4.TextColor3 = Color3.new(1, 1, 1)
-phase2Button4.Visible = false
-phase2Button4.Parent = frame
-phase2Button4.Font = Enum.Font.Sarpanch
-phase2Button4.TextSize = 16
-
-local phase2Button5 = Instance.new("TextButton")
-phase2Button5.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button5.Position = UDim2.new(0.05, 0, 0, 200)
-phase2Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button5.Text = "Infinite Position: OFF"
-phase2Button5.TextColor3 = Color3.new(1, 1, 1)
-phase2Button5.Visible = false
-phase2Button5.Parent = frame
-phase2Button5.Font = Enum.Font.Sarpanch
-phase2Button5.TextSize = 16
-
-local phase2Button6 = Instance.new("TextButton")
-phase2Button6.Size = UDim2.new(0.9, 0, 0, 30)
-phase2Button6.Position = UDim2.new(0.05, 0, 0, 240)
-phase2Button6.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button6.Text = "NDS Anti Fall Damage: OFF"
-phase2Button6.TextColor3 = Color3.new(1, 1, 1)
-phase2Button6.Visible = false
-phase2Button6.Parent = frame
-phase2Button6.Font = Enum.Font.Sarpanch
-phase2Button6.TextSize = 16
-
-local phase3Button1 = Instance.new("TextButton")
-phase3Button1.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button1.Position = UDim2.new(0.05, 0, 0, 40)
-phase3Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button1.Text = "Anti Sit: OFF"
-phase3Button1.TextColor3 = Color3.new(1, 1, 1)
-phase3Button1.Visible = false
-phase3Button1.Parent = frame
-phase3Button1.Font = Enum.Font.Sarpanch
-phase3Button1.TextSize = 16
-
-local phase3Button2 = Instance.new("TextButton")
-phase3Button2.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button2.Position = UDim2.new(0.05, 0, 0, 80)
-phase3Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button2.Text = "Anti Conveyor: OFF"
-phase3Button2.TextColor3 = Color3.new(1, 1, 1)
-phase3Button2.Visible = false
-phase3Button2.Parent = frame
-phase3Button2.Font = Enum.Font.Sarpanch
-phase3Button2.TextSize = 16
-
-local phase3Button3 = Instance.new("TextButton")
-phase3Button3.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button3.Position = UDim2.new(0.05, 0, 0, 120)
-phase3Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button3.Text = "FreeCam: OFF"
-phase3Button3.TextColor3 = Color3.new(1, 1, 1)
-phase3Button3.Visible = false
-phase3Button3.Parent = frame
-phase3Button3.Font = Enum.Font.Sarpanch
-phase3Button3.TextSize = 16
-
-local phase3Button4 = Instance.new("TextButton")
-phase3Button4.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button4.Position = UDim2.new(0.05, 0, 0, 160)
-phase3Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button4.Text = "Invis: OFF"
-phase3Button4.TextColor3 = Color3.new(1, 1, 1)
-phase3Button4.Visible = false
-phase3Button4.Parent = frame
-phase3Button4.Font = Enum.Font.Sarpanch
-phase3Button4.TextSize = 16
-
-local phase3Button5 = Instance.new("TextButton")
-phase3Button5.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button5.Position = UDim2.new(0.05, 0, 0, 200)
-phase3Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button5.Text = "Anti Ragdoll: OFF"
-phase3Button5.TextColor3 = Color3.new(1, 1, 1)
-phase3Button5.Visible = false
-phase3Button5.Parent = frame
-phase3Button5.Font = Enum.Font.Sarpanch
-phase3Button5.TextSize = 16
-
-local phase3Button6 = Instance.new("TextButton")
-phase3Button6.Size = UDim2.new(0.9, 0, 0, 30)
-phase3Button6.Position = UDim2.new(0.05, 0, 0, 240)
-phase3Button6.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase3Button6.Text = "Punch Fling"
-phase3Button6.TextColor3 = Color3.new(1, 1, 1)
-phase3Button6.Visible = false
-phase3Button6.Parent = frame
-phase3Button6.Font = Enum.Font.Sarpanch
-phase3Button6.TextSize = 16
-
-local phase4Button1 = Instance.new("TextButton")
-phase4Button1.Size = UDim2.new(0.9, 0, 0, 30)
-phase4Button1.Position = UDim2.new(0.05, 0, 0, 40)
-phase4Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase4Button1.Text = "Lightness: OFF"
-phase4Button1.TextColor3 = Color3.new(1, 1, 1)
-phase4Button1.Visible = false
-phase4Button1.Parent = frame
-phase4Button1.Font = Enum.Font.Sarpanch
-phase4Button1.TextSize = 16
-
-local phase4Button2 = Instance.new("TextButton")
-phase4Button2.Size = UDim2.new(0.9, 0, 0, 30)
-phase4Button2.Position = UDim2.new(0.05, 0, 0, 80)
-phase4Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase4Button2.Text = "Big Gravity: OFF"
-phase4Button2.TextColor3 = Color3.new(1, 1, 1)
-phase4Button2.Visible = false
-phase4Button2.Parent = frame
-phase4Button2.Font = Enum.Font.Sarpanch
-phase4Button2.TextSize = 16
-
-local phase4Button3 = Instance.new("TextButton")
-phase4Button3.Size = UDim2.new(0.9, 0, 0, 30)
-phase4Button3.Position = UDim2.new(0.05, 0, 0, 120)
-phase4Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase4Button3.Text = "Anti Tornado: OFF"
-phase4Button3.TextColor3 = Color3.new(1, 1, 1)
-phase4Button3.Visible = false
-phase4Button3.Parent = frame
-phase4Button3.Font = Enum.Font.Sarpanch
-phase4Button3.TextSize = 16
-
-local phase4Button4 = Instance.new("TextButton")
-phase4Button4.Size = UDim2.new(0.9, 0, 0, 30)
-phase4Button4.Position = UDim2.new(0.05, 0, 0, 160)
-phase4Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase4Button4.Text = "Auto Equip: OFF"
-phase4Button4.TextColor3 = Color3.new(1, 1, 1)
-phase4Button4.Visible = false
-phase4Button4.Parent = frame
-phase4Button4.Font = Enum.Font.Sarpanch
-phase4Button4.TextSize = 16
-
-local phase4Button5 = Instance.new("TextButton")
-phase4Button5.Size = UDim2.new(0.9, 0, 0, 30)
-phase4Button5.Position = UDim2.new(0.05, 0, 0, 200)
-phase4Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase4Button5.Text = "Magnitude Anti-Flyer: OFF"
-phase4Button5.TextColor3 = Color3.new(1, 1, 1)
-phase4Button5.Visible = false
-phase4Button5.Parent = frame
-phase4Button5.Font = Enum.Font.Sarpanch
-phase4Button5.TextSize = 16
+-- Страница 4
+local lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn =
+    table.unpack(createPage({
+        "Lightness: OFF",
+        "Big Gravity: OFF",
+        "Anti Tornado: OFF",
+        "Auto Equip: OFF",
+        "Magnitude Anti-Flyer: OFF",
+    }))
 
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(1, 0, 0, 20)
 statusLabel.Position = UDim2.new(0, 0, 0, 280)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Text = "Status: Waiting..."
-statusLabel.TextColor3 = Color3.new(1, 1, 1)
+statusLabel.TextColor3 = WHITE
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 14
 statusLabel.Parent = frame
 
-local isMinimized = false
-local originalSize = frame.Size
-local originalTitle = title.Text
-local isPhase2 = false
-local isPhase3 = false
-local isPhase4 = false
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Size = UDim2.new(1, 0, 0, 20)
+speedLabel.Position = UDim2.new(0, 0, 0, 300)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Text = "Speed: 0 studs/s"
+speedLabel.TextColor3 = WHITE
+speedLabel.Font = Enum.Font.Gotham
+speedLabel.TextSize = 14
+speedLabel.Parent = frame
 
-local function togglePhase()
-    if not isPhase2 and not isPhase3 and not isPhase4 then
-        isPhase2 = true
-        togglePhaseBtn.Text = "2"
-        inputBox.Visible = false
-        toggleBtnContainer.Visible = false
-        touchFlingBtn.Visible = false
-        antiFlingBtn.Visible = false
-        antiKillBtn.Visible = false
-        loadBtn.Visible = false
-        phase2Button1.Visible = true
-        phase2Button2.Visible = true
-        phase2Button3.Visible = true
-        phase2Button4.Visible = true
-        phase2Button5.Visible = true
-        phase2Button6.Visible = true
-        statusLabel.Visible = true
-    elseif isPhase2 then
-        isPhase2 = false
-        isPhase3 = true
-        togglePhaseBtn.Text = "3"
-        phase2Button1.Visible = false
-        phase2Button2.Visible = false
-        phase2Button3.Visible = false
-        phase2Button4.Visible = false
-        phase2Button5.Visible = false
-        phase2Button6.Visible = false
-        phase3Button1.Visible = true
-        phase3Button2.Visible = true
-        phase3Button3.Visible = true
-        phase3Button4.Visible = true
-        phase3Button5.Visible = true
-        phase3Button6.Visible = true
-    elseif isPhase3 then
-        isPhase3 = false
-        isPhase4 = true
-        togglePhaseBtn.Text = "4"
-        phase3Button1.Visible = false
-        phase3Button2.Visible = false
-        phase3Button3.Visible = false
-        phase3Button4.Visible = false
-        phase3Button5.Visible = false
-        phase3Button6.Visible = false
-        phase4Button1.Visible = true
-        phase4Button2.Visible = true
-        phase4Button3.Visible = true
-        phase4Button4.Visible = true
-        phase4Button5.Visible = true
-    else
-        isPhase4 = false
-        togglePhaseBtn.Text = "1"
-        inputBox.Visible = true
-        toggleBtnContainer.Visible = true
-        touchFlingBtn.Visible = true
-        antiFlingBtn.Visible = true
-        antiKillBtn.Visible = true
-        loadBtn.Visible = true
-        phase4Button1.Visible = false
-        phase4Button2.Visible = false
-        phase4Button3.Visible = false
-        phase4Button4.Visible = false
-        phase4Button5.Visible = false
-        statusLabel.Visible = true
+----------------------------------------------------------------------
+-- СТРАНИЦЫ И СВОРАЧИВАНИЕ
+----------------------------------------------------------------------
+local pages = {
+    { inputBox, flingRow, touchFlingBtn, antiFlingBtn, antiKillBtn, noclipBtn },
+    { strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
+    { antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn },
+    { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn },
+}
+local currentPage = 1
+
+local function setPageVisible(index, visible)
+    for _, element in ipairs(pages[index]) do
+        element.Visible = visible
     end
 end
 
-togglePhaseBtn.MouseButton1Click:Connect(togglePhase)
+pageBtn.MouseButton1Click:Connect(function()
+    setPageVisible(currentPage, false)
+    currentPage = currentPage % #pages + 1
+    setPageVisible(currentPage, true)
+    pageBtn.Text = tostring(currentPage)
+    statusLabel.Visible = true
+end)
+
+local isMinimized = false
+local originalSize = frame.Size
+local originalTitle = title.Text
+
+-- Плавное изменение размера окна до target
+local function animateFrameSize(target)
+    local start = frame.Size
+    for i = 0, 1, 0.075 do
+        frame.Size = UDim2.new(
+            start.X.Scale + (target.X.Scale - start.X.Scale) * i,
+            math.floor(start.X.Offset + (target.X.Offset - start.X.Offset) * i),
+            start.Y.Scale + (target.Y.Scale - start.Y.Scale) * i,
+            math.floor(start.Y.Offset + (target.Y.Offset - start.Y.Offset) * i)
+        )
+        task.wait(0.01)
+    end
+    frame.Size = target
+end
 
 local function toggleMinimize()
     isMinimized = not isMinimized
-
-    local elementsToHide = {
-        inputBox, toggleBtnContainer, touchFlingBtn, 
-        antiFlingBtn, antiKillBtn, loadBtn,
-        phase2Button1, phase2Button2, phase2Button3,
-        phase2Button4, phase2Button5, phase2Button6,
-        phase3Button1, phase3Button2, phase3Button3,
-        phase3Button4, phase3Button5, phase3Button6,
-        phase4Button1, phase4Button2, phase4Button3, phase4Button4, phase4Button5,
-        statusLabel, toggleMinimizeBtn, togglePhaseBtn
-    }
 
     if isMinimized then
         title.Text = "FG"
@@ -637,78 +475,37 @@ local function toggleMinimize()
         title.Size = UDim2.new(1, 0, 1, 0)
         title.Position = UDim2.new(0, 0, 0, 0)
 
-        for _, element in ipairs(elementsToHide) do
-            if element then
-                element.Visible = false
-            end
+        for index = 1, #pages do
+            setPageVisible(index, false)
         end
+        statusLabel.Visible = false
+        minimizeBtn.Visible = false
+        pageBtn.Visible = false
 
-        local startSize = frame.Size
-        local targetSize = UDim2.new(0, 60, 0, 30)
-
-        for i = 0, 1, 0.075 do
-            local newHeight = math.floor(startSize.Y.Offset + (30 - startSize.Y.Offset) * i)
-            frame.Size = UDim2.new(
-                startSize.X.Scale + (targetSize.X.Scale - startSize.X.Scale) * i,
-                math.floor(startSize.X.Offset + (60 - startSize.X.Offset) * i),
-                0, newHeight
-            )
-            task.wait(0.01)
-        end
-
-        frame.Size = UDim2.new(0, 60, 0, 30)
+        animateFrameSize(UDim2.new(0, 60, 0, 30))
 
         invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
         invisibleExpandBtn.Position = UDim2.new(0, 0, 0, 0)
         invisibleExpandBtn.Visible = true
         invisibleExpandBtn.Active = true
-
-        toggleMinimizeBtn.Visible = false
-        togglePhaseBtn.Visible = false
     else
-        toggleMinimizeBtn.Visible = true
-        togglePhaseBtn.Visible = true
+        minimizeBtn.Visible = true
+        pageBtn.Visible = true
 
-        local startSize = frame.Size
-        for i = 0, 1, 0.075 do
-            frame.Size = UDim2.new(
-                startSize.X.Scale + (originalSize.X.Scale - startSize.X.Scale) * i,
-                math.floor(startSize.X.Offset + (originalSize.X.Offset - startSize.X.Offset) * i),
-                startSize.Y.Scale + (originalSize.Y.Scale - startSize.Y.Scale) * i,
-                math.floor(startSize.Y.Offset + (originalSize.Y.Offset - startSize.Y.Offset) * i)
-            )
-            task.wait(0.01)
-        end
+        animateFrameSize(originalSize)
 
-        frame.Size = originalSize
         title.Text = originalTitle
         title.TextSize = 18
         title.Size = UDim2.new(1, 0, 0, 30)
         title.Position = UDim2.new(0, 0, 0, 5)
         invisibleExpandBtn.Visible = false
 
-        if isPhase2 then
-            for _, btn in ipairs({phase2Button1, phase2Button2, phase2Button3, phase2Button4, phase2Button5, phase2Button6}) do
-                if btn then btn.Visible = true end
-            end
-        elseif isPhase3 then
-            for _, btn in ipairs({phase3Button1, phase3Button2, phase3Button3, phase3Button4, phase3Button5, phase3Button6}) do
-                if btn then btn.Visible = true end
-            end
-        elseif isPhase4 then
-            for _, btn in ipairs({phase4Button1, phase4Button2, phase4Button3, phase4Button4, phase4Button5}) do
-                if btn then btn.Visible = true end
-            end
-        else
-            for _, element in ipairs({inputBox, toggleBtnContainer, touchFlingBtn, antiFlingBtn, antiKillBtn, loadBtn}) do
-                if element then element.Visible = true end
-            end
-        end
+        setPageVisible(currentPage, true)
         statusLabel.Visible = true
     end
 end
 
-toggleMinimizeBtn.MouseButton1Click:Connect(toggleMinimize)
+minimizeBtn.MouseButton1Click:Connect(toggleMinimize)
 
 invisibleExpandBtn.MouseButton1Click:Connect(function()
     if isMinimized then
@@ -716,68 +513,86 @@ invisibleExpandBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-local densityEnabled = false
-local densityConnections = {}
-local originalDensityProperties = {}
+----------------------------------------------------------------------
+-- СТРАНИЦА 4: Lightness / Strength (одна логика, разная плотность)
+----------------------------------------------------------------------
+local function createDensityOverride(density, needsFix)
+    local override = { enabled = false }
+    local connections = {}
+    local originals = {}
 
-local function manageDensity(character, enable)
-    if not character or not character:IsA("Model") then return end
+    function override.apply(character, enable)
+        if not character or not character:IsA("Model") then return end
 
-    for _, conn in pairs(densityConnections) do
-        conn:Disconnect()
-    end
-    densityConnections = {}
+        for _, conn in pairs(connections) do
+            conn:Disconnect()
+        end
+        connections = {}
 
-    if enable then
-        for _, part in pairs(character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                if not originalDensityProperties[part] then
-                    originalDensityProperties[part] = part.CustomPhysicalProperties or PhysicalProperties.new(0.7, 0.3, 0.5)
-                end
-
-                part.CustomPhysicalProperties = PhysicalProperties.new(0.001, 0.3, 0.5)
-
-                table.insert(densityConnections, part:GetPropertyChangedSignal("CustomPhysicalProperties"):Connect(function()
-                    if densityEnabled then
-                        local current = part.CustomPhysicalProperties
-                        if not current or current.Density ~= 0.001 then
-                            part.CustomPhysicalProperties = PhysicalProperties.new(0.001, 0.3, 0.5)
-                        end
+        if enable then
+            for _, part in pairs(character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    if not originals[part] then
+                        originals[part] = part.CustomPhysicalProperties or PhysicalProperties.new(0.7, 0.3, 0.5)
                     end
-                end))
+
+                    part.CustomPhysicalProperties = PhysicalProperties.new(density, 0.3, 0.5)
+
+                    table.insert(connections, part:GetPropertyChangedSignal("CustomPhysicalProperties"):Connect(function()
+                        if override.enabled then
+                            local current = part.CustomPhysicalProperties
+                            if not current or needsFix(current.Density) then
+                                part.CustomPhysicalProperties = PhysicalProperties.new(density, 0.3, 0.5)
+                            end
+                        end
+                    end))
+                end
             end
-        end
-    else
-        for part, props in pairs(originalDensityProperties) do
-            if part:IsA("BasePart") and part.Parent then
-                part.CustomPhysicalProperties = props
+        else
+            for part, props in pairs(originals) do
+                if part:IsA("BasePart") and part.Parent then
+                    part.CustomPhysicalProperties = props
+                end
             end
+            originals = {}
         end
-        originalDensityProperties = {}
     end
+
+    return override
 end
 
-phase4Button1.MouseButton1Click:Connect(function()
-    local player = game:GetService("Players").LocalPlayer
-    local character = player.Character
+local lightness = createDensityOverride(0.001, function(d) return d ~= 0.001 end)
+local strength = createDensityOverride(100, function(d) return d < 100 end)
 
-    densityEnabled = not densityEnabled
+lightnessBtn.MouseButton1Click:Connect(function()
+    local character = localPlayer.Character
 
+    lightness.enabled = not lightness.enabled
     if character then
-        manageDensity(character, densityEnabled)
+        lightness.apply(character, lightness.enabled)
     end
 
-    -- Q2: добавлено двоеточие
-    phase4Button1.Text = densityEnabled and "Lightness: ON" or "Lightness: OFF"
-    phase4Button1.BackgroundColor3 = densityEnabled and Color3.fromRGB(80, 20, 20) or Color3.fromRGB(60, 60, 60)
-
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Density",
-        Text = densityEnabled and "Enabled (Density: 0.001)" or "Disabled (Default Density restored)",
-        Duration = 2
-    })
+    -- Q2: двоеточие теперь всегда, offText больше не нужен
+    setToggle(lightnessBtn, "Lightness", lightness.enabled)
+    notify("Density", lightness.enabled and "Enabled (Density: 0.001)" or "Disabled (Default Density restored)")
 end)
 
+strengthBtn.MouseButton1Click:Connect(function()
+    local character = localPlayer.Character
+
+    strength.enabled = not strength.enabled
+    if character then
+        strength.apply(character, strength.enabled)
+    end
+
+    setToggle(strengthBtn, "Strength", strength.enabled)
+    notify("Character Strength", strength.enabled and "Enabled (Density: 100)" or "Disabled (Default Density restored)")
+end)
+
+----------------------------------------------------------------------
+-- СТРАНИЦА 4: Big Gravity
+----------------------------------------------------------------------
+local BIG_GRAVITY = 1000000000000
 local gravityEnabled = false
 local gravityConnection = nil
 
@@ -787,61 +602,57 @@ local function applyGravity()
     end
 
     if gravityEnabled then
-        gravityConnection = game:GetService("RunService").Heartbeat:Connect(function()
+        gravityConnection = RunService.Heartbeat:Connect(function()
             pcall(function()
-                if workspace.Gravity ~= 1000000000000 then
-                    workspace.Gravity = 1000000000000
+                if workspace.Gravity ~= BIG_GRAVITY then
+                    workspace.Gravity = BIG_GRAVITY
                 end
             end)
         end)
     end
 end
 
-phase4Button2.MouseButton1Click:Connect(function()
+bigGravityBtn.MouseButton1Click:Connect(function()
     gravityEnabled = not gravityEnabled
 
     if gravityEnabled then
-        workspace.Gravity = 1000000000000
+        workspace.Gravity = BIG_GRAVITY
         applyGravity()
-        phase4Button2.Text = "Big Gravity: ON"
-        phase4Button2.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "Gravity",
-            Text = "Enabled (Gravity: 1000000000000)",
-            Duration = 2
-        })
+        setToggle(bigGravityBtn, "Big Gravity", true)
+        notify("Gravity", "Enabled (Gravity: 1000000000000)")
     else
         if gravityConnection then
             gravityConnection:Disconnect()
             gravityConnection = nil
         end
         workspace.Gravity = 196.2
-        phase4Button2.Text = "Big Gravity: OFF"
-        phase4Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "Gravity",
-            Text = "Disabled (Gravity restored to 196.2)",
-            Duration = 2
-        })
+        setToggle(bigGravityBtn, "Big Gravity", false)
+        notify("Gravity", "Disabled (Gravity restored to 196.2)")
     end
 end)
 
--- Q1: двойное подключение удалено, оставлено только это (в конце блока фаз).
--- phase3Button6.MouseButton1Click:Connect(...) будет ниже, один раз.
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: Punch Fling  (Q1: одно подключение)
+----------------------------------------------------------------------
+punchFlingBtn.MouseButton1Click:Connect(function()
+    loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling", true))()
+end)
 
+----------------------------------------------------------------------
+-- СТРАНИЦА 4: Auto Equip
+----------------------------------------------------------------------
 local function startAutoEquip()
     if autoEquipConnection then autoEquipConnection:Disconnect() end
-    autoEquipConnection = game:GetService("RunService").Heartbeat:Connect(function()
+
+    autoEquipConnection = RunService.Heartbeat:Connect(function()
         if not autoEquipEnabled or not autoEquipToolName then return end
+
         local character = localPlayer.Character
         if not character then return end
         local humanoid = character:FindFirstChildOfClass("Humanoid")
         if not humanoid then return end
 
-        local equippedTool = character:FindFirstChild(autoEquipToolName)
-        if equippedTool then return end
+        if character:FindFirstChild(autoEquipToolName) then return end
 
         local backpack = localPlayer:FindFirstChild("Backpack")
         if backpack then
@@ -853,94 +664,32 @@ local function startAutoEquip()
     end)
 end
 
-phase4Button4.MouseButton1Click:Connect(function()
+autoEquipBtn.MouseButton1Click:Connect(function()
     autoEquipEnabled = not autoEquipEnabled
+
     if autoEquipEnabled then
         local character = localPlayer.Character
         local currentTool = character and character:FindFirstChildWhichIsA("Tool")
         autoEquipToolName = currentTool and currentTool.Name or nil
+
         if not autoEquipToolName then
             autoEquipEnabled = false
-            phase4Button4.Text = "Auto Equip: OFF"
-            phase4Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            setToggle(autoEquipBtn, "Auto Equip", false)
             return
         end
+
         startAutoEquip()
-        phase4Button4.Text = "Auto Equip: ON"
-        phase4Button4.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(autoEquipBtn, "Auto Equip", true)
     else
         if autoEquipConnection then autoEquipConnection:Disconnect(); autoEquipConnection = nil end
         autoEquipToolName = nil
-        phase4Button4.Text = "Auto Equip: OFF"
-        phase4Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(autoEquipBtn, "Auto Equip", false)
     end
 end)
 
-local isStrengthened = false
-local connections = {}
-local originalProperties = {}
-
-local function manageStrength(character, enable)
-    if not character or not character:IsA("Model") then return end
-
-    for _, conn in pairs(connections) do
-        conn:Disconnect()
-    end
-    connections = {}
-
-    if enable then
-        for _, part in pairs(character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                if not originalProperties[part] then
-                    originalProperties[part] = part.CustomPhysicalProperties or PhysicalProperties.new(0.7, 0.3, 0.5)
-                end
-
-                part.CustomPhysicalProperties = PhysicalProperties.new(100, 0.3, 0.5)
-
-                table.insert(connections, part:GetPropertyChangedSignal("CustomPhysicalProperties"):Connect(function()
-                    if isStrengthened then
-                        local current = part.CustomPhysicalProperties
-                        if not current or current.Density < 100 then
-                            part.CustomPhysicalProperties = PhysicalProperties.new(100, 0.3, 0.5)
-                        end
-                    end
-                end))
-            end
-        end
-    else
-        for part, props in pairs(originalProperties) do
-            if part:IsA("BasePart") and part.Parent then
-                part.CustomPhysicalProperties = props
-            end
-        end
-        originalProperties = {}
-    end
-end
-
-phase2Button1.MouseButton1Click:Connect(function()
-    local player = game:GetService("Players").LocalPlayer
-    local character = player.Character
-
-    isStrengthened = not isStrengthened
-
-    if character then
-        manageStrength(character, isStrengthened)
-    end
-
-    phase2Button1.Text = isStrengthened and "Strength: ON" or "Strength: OFF"
-    phase2Button1.BackgroundColor3 = isStrengthened and Color3.fromRGB(80, 20, 20) or Color3.fromRGB(60, 60, 60)
-
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Character Strength",
-        Text = isStrengthened and "Enabled (Density: 100)" or "Disabled (Default Density restored)",
-        Duration = 2
-    })
-end)
-
-phase2Button1.Text = "Strength: OFF"
-phase2Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
--- Q8: Spawnpoint без накопления Stepped-коннектов
+----------------------------------------------------------------------
+-- СТРАНИЦА 2: Spawnpoint (Q8: без накопления Stepped-коннектов)
+----------------------------------------------------------------------
 local spawnpointActive = false
 local savedPosition = nil
 local needsRespawn = false
@@ -949,9 +698,12 @@ local spawnpointSteppedConn = nil
 
 local function spawnpointOnCharacter(character)
     if not spawnpointActive then return end
+
     local rootPart = character:WaitForChild("HumanoidRootPart", 1)
     if not rootPart then return end
+
     task.wait(0.01)
+
     if savedPosition then
         rootPart.CFrame = savedPosition
         needsRespawn = false
@@ -965,10 +717,13 @@ local function startSpawnpoint()
     if spawnpointSteppedConn then spawnpointSteppedConn:Disconnect() end
     spawnpointSteppedConn = RunService.Stepped:Connect(function()
         if not spawnpointActive then return end
+
         local character = localPlayer.Character
         if not character then return end
+
         local humanoid = character:FindFirstChildOfClass("Humanoid")
         local rootPart = character:FindFirstChild("HumanoidRootPart")
+
         if humanoid and humanoid.Health <= 0 and rootPart then
             savedPosition = rootPart.CFrame
             needsRespawn = true
@@ -989,46 +744,49 @@ local function stopSpawnpoint()
     needsRespawn = false
 end
 
-phase2Button2.MouseButton1Click:Connect(function()
+spawnpointBtn.MouseButton1Click:Connect(function()
     spawnpointActive = not spawnpointActive
 
     if spawnpointActive then
-        phase2Button2.Text = "Spawnpoint: ON"
-        phase2Button2.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(spawnpointBtn, "Spawnpoint", true)
+
         local character = localPlayer.Character
         if character and character:FindFirstChild("HumanoidRootPart") then
             savedPosition = character.HumanoidRootPart.CFrame
         end
+
         startSpawnpoint()
     else
-        phase2Button2.Text = "Spawnpoint: OFF"
-        phase2Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(spawnpointBtn, "Spawnpoint", false)
         stopSpawnpoint()
     end
 end)
 
-phase2Button2.Text = "Spawnpoint: OFF"
-phase2Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+----------------------------------------------------------------------
+-- СТРАНИЦА 2: Anti Slap
+----------------------------------------------------------------------
+local antiSlapEnabled = false
+local SLAP_FORCE_LIMIT = Vector3.new(8999999488, 8999999488, 8999999488)
 
-local as = false
-
-local function dobv(v, char)
+local function removeSlapObject(v, char)
     local undo = false
-    if as then
+
+    if antiSlapEnabled then
         if v:IsA("BodyAngularVelocity") then
             undo = true
             v:Destroy()
-        elseif v:IsA("BodyGyro") and v.MaxTorque ~= Vector3.new(8999999488, 8999999488, 8999999488) and v.D ~= 500 and v.D ~= 50 and v.P ~= 90000 then
+        elseif v:IsA("BodyGyro") and v.MaxTorque ~= SLAP_FORCE_LIMIT and v.D ~= 500 and v.D ~= 50 and v.P ~= 90000 then
             undo = true
             v:Destroy()
-        elseif v:IsA("BodyVelocity") and v.MaxForce ~= Vector3.new(8999999488, 8999999488, 8999999488) and v.Velocity ~= Vector3.new(0,0,0) then
+        elseif v:IsA("BodyVelocity") and v.MaxForce ~= SLAP_FORCE_LIMIT and v.Velocity ~= Vector3.new(0, 0, 0) then
             undo = true
             v:Destroy()
         elseif v:IsA("BasePart") then
-            v.ChildAdded:Connect(function(v2)
-                dobv(v2, char)
+            v.ChildAdded:Connect(function(child)
+                removeSlapObject(child, char)
             end)
         end
+
         if undo and char and char:FindFirstChild("Humanoid") then
             char.Humanoid.Sit = false
             char.Humanoid.PlatformStand = false
@@ -1036,70 +794,59 @@ local function dobv(v, char)
     end
 end
 
-local function dc(c)
-    for i,v in pairs(c:GetChildren()) do
-        dobv(v, c)
-        for i,v in pairs(v:GetChildren()) do
-            dobv(v, c)
+local function watchCharacterForSlaps(character)
+    for _, child in pairs(character:GetChildren()) do
+        removeSlapObject(child, character)
+        for _, grandChild in pairs(child:GetChildren()) do
+            removeSlapObject(grandChild, character)
         end
     end
-    c.ChildAdded:Connect(function(v)
-        dobv(v, c)
+
+    character.ChildAdded:Connect(function(child)
+        removeSlapObject(child, character)
     end)
 end
 
-phase2Button3.MouseButton1Click:Connect(function()
-    as = not as
+antiSlapBtn.MouseButton1Click:Connect(function()
+    antiSlapEnabled = not antiSlapEnabled
+    setToggle(antiSlapBtn, "Anti Slap", antiSlapEnabled)
 
-    if as then
-        phase2Button3.Text = "Anti Slap: ON"
-        phase2Button3.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        if localPlayer.Character then
-            dc(localPlayer.Character)
-        end
-    else
-        phase2Button3.Text = "Anti Slap: OFF"
-        phase2Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    if antiSlapEnabled and localPlayer.Character then
+        watchCharacterForSlaps(localPlayer.Character)
     end
 end)
 
-localPlayer.CharacterAdded:Connect(dc)
+localPlayer.CharacterAdded:Connect(watchCharacterForSlaps)
 
-phase2Button3.Text = "Anti Slap: OFF"
-phase2Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 2: Xeno AntiFling
+----------------------------------------------------------------------
 local XenoAntiFlingEnabled = false
 local XenoAntiFlingConnection = nil
 
-local function toggleXenoAntiFling()
+local function neutralizePart(part)
+    part.CanCollide = false
+    part.Velocity = Vector3.new(0, 0, 0)
+    part.RotVelocity = Vector3.new(0, 0, 0)
+    part.CustomPhysicalProperties = PhysicalProperties.new(0, 0, 0, 0, 0)
+    part.Massless = true
+end
+
+xenoAntiFlingBtn.MouseButton1Click:Connect(function()
     XenoAntiFlingEnabled = not XenoAntiFlingEnabled
+    setToggle(xenoAntiFlingBtn, "Xeno AntiFling", XenoAntiFlingEnabled)
 
     if XenoAntiFlingEnabled then
-        phase2Button4.Text = "Xeno AntiFling: ON"
-        phase2Button4.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        XenoAntiFlingConnection = game:GetService("RunService").Stepped:Connect(function()
+        XenoAntiFlingConnection = RunService.Stepped:Connect(function()
             pcall(function()
-                local players = game:GetService("Players"):GetPlayers()
-                local plr = game:GetService("Players").LocalPlayer
-
-                for _, p in pairs(players) do
-                    if p ~= plr and p.Character then
+                for _, p in pairs(Players:GetPlayers()) do
+                    if p ~= localPlayer and p.Character then
                         for _, v in pairs(p.Character:GetChildren()) do
                             pcall(function()
                                 if v:IsA("BasePart") then
-                                    v.CanCollide = false
-                                    v.Velocity = Vector3.new(0,0,0)
-                                    v.RotVelocity = Vector3.new(0,0,0)
-                                    v.CustomPhysicalProperties = PhysicalProperties.new(0,0,0,0,0)
-                                    v.Massless = true
+                                    neutralizePart(v)
                                 elseif v:IsA("Accessory") then
-                                    v.Handle.CanCollide = false
-                                    v.Handle.Velocity = Vector3.new(0,0,0)
-                                    v.Handle.RotVelocity = Vector3.new(0,0,0)
-                                    v.Handle.CustomPhysicalProperties = PhysicalProperties.new(0,0,0,0,0)
-                                    v.Handle.Massless = true
+                                    neutralizePart(v.Handle)
                                 end
                             end)
                         end
@@ -1108,47 +855,41 @@ local function toggleXenoAntiFling()
             end)
         end)
     else
-        phase2Button4.Text = "Xeno AntiFling: OFF"
-        phase2Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
         if XenoAntiFlingConnection then
             XenoAntiFlingConnection:Disconnect()
             XenoAntiFlingConnection = nil
         end
     end
-end
+end)
 
-phase2Button4.MouseButton1Click:Connect(toggleXenoAntiFling)
-phase2Button4.Text = "Xeno AntiFling: OFF"
-phase2Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 2: Infinite Position
+----------------------------------------------------------------------
 local infinitePositionEnabled = false
 local savedInfinitePosition = nil
 local infinitePositionConnection = nil
-local positionCheckConnection = nil
-local positionTolerance = 0.1
-local isFlingingPlayer = false
 local respawnConnectionIP = nil
+local positionTolerance = 0.1
 
-local function checkIfFlinging()
-    return flingActive
+local function snapToSavedPosition(rootPart)
+    rootPart.CFrame = savedInfinitePosition
+    rootPart.Velocity = Vector3.new()
+    rootPart.RotVelocity = Vector3.new()
 end
 
-local function handleRespawn()
+local function handleInfiniteRespawn()
     if not infinitePositionEnabled or not savedInfinitePosition then return end
 
     local rootPart = localPlayer.Character:WaitForChild("HumanoidRootPart", 1)
     if rootPart then
         task.wait(0.0001)
-        rootPart.CFrame = savedInfinitePosition
-        rootPart.Velocity = Vector3.new()
-        rootPart.RotVelocity = Vector3.new()
+        snapToSavedPosition(rootPart)
     end
 end
 
 local function checkPosition()
     if not infinitePositionEnabled or not savedInfinitePosition then return end
-    if checkIfFlinging() then return end
+    if flingActive then return end
 
     local character = localPlayer.Character
     if not character then return end
@@ -1159,11 +900,9 @@ local function checkPosition()
     if (rootPart.Position - savedInfinitePosition.Position).Magnitude > positionTolerance then
         task.wait(0.0001)
 
-        if infinitePositionEnabled and not checkIfFlinging() and character.Parent and rootPart then
+        if infinitePositionEnabled and not flingActive and character.Parent and rootPart then
             if (rootPart.Position - savedInfinitePosition.Position).Magnitude > positionTolerance then
-                rootPart.CFrame = savedInfinitePosition
-                rootPart.Velocity = Vector3.new()
-                rootPart.RotVelocity = Vector3.new()
+                snapToSavedPosition(rootPart)
             end
         end
     end
@@ -1171,7 +910,7 @@ end
 
 local function setupInfinitePosition()
     if respawnConnectionIP then respawnConnectionIP:Disconnect() end
-    respawnConnectionIP = localPlayer.CharacterAdded:Connect(handleRespawn)
+    respawnConnectionIP = localPlayer.CharacterAdded:Connect(handleInfiniteRespawn)
 
     if infinitePositionConnection then
         infinitePositionConnection:Disconnect()
@@ -1183,10 +922,7 @@ local function setupInfinitePosition()
     end)
 end
 
-phase2Button5.Text = "Infinite Position: OFF"
-phase2Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-phase2Button5.MouseButton1Click:Connect(function()
+infinitePositionBtn.MouseButton1Click:Connect(function()
     infinitePositionEnabled = not infinitePositionEnabled
 
     if infinitePositionEnabled then
@@ -1196,15 +932,8 @@ phase2Button5.MouseButton1Click:Connect(function()
         end
 
         setupInfinitePosition()
-
-        phase2Button5.Text = "Infinite Position: ON"
-        phase2Button5.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "Infinite Position",
-            Text = "Enabled (Position locked)",
-            Duration = 2
-        })
+        setToggle(infinitePositionBtn, "Infinite Position", true)
+        notify("Infinite Position", "Enabled (Position locked)")
     else
         savedInfinitePosition = nil
 
@@ -1217,17 +946,12 @@ phase2Button5.MouseButton1Click:Connect(function()
             respawnConnectionIP = nil
         end
 
-        phase2Button5.Text = "Infinite Position: OFF"
-        phase2Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "Infinite Position",
-            Text = "Disabled (Position unlocked)",
-            Duration = 2
-        })
+        setToggle(infinitePositionBtn, "Infinite Position", false)
+        notify("Infinite Position", "Disabled (Position unlocked)")
     end
 end)
 
+-- Когда флинг выключился, сразу вернуть позицию
 local lastFlingState = false
 RunService.Heartbeat:Connect(function()
     if lastFlingState ~= flingActive then
@@ -1239,60 +963,48 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- Q4: AFD без спама ошибок
+----------------------------------------------------------------------
+-- СТРАНИЦА 2: NDS Anti Fall Damage (Q4: без спама ошибок)
+----------------------------------------------------------------------
 local afdEnabled = false
 local afdConnections = {}
 
-local function toggleAFD()
+local function setupAFD(character)
+    if not character then return end
+
+    local rootPart = character:WaitForChild("HumanoidRootPart", 1)
+    if not rootPart then return end
+
+    local heartbeatConnection
+    heartbeatConnection = RunService.Heartbeat:Connect(function()
+        if not afdEnabled or not rootPart.Parent then
+            if heartbeatConnection then heartbeatConnection:Disconnect() end
+            return
+        end
+        local velocity = rootPart.AssemblyLinearVelocity
+        rootPart.AssemblyLinearVelocity = Vector3.zero
+        RunService.RenderStepped:Wait()
+        if rootPart.Parent then
+            rootPart.AssemblyLinearVelocity = velocity
+        end
+    end)
+
+    table.insert(afdConnections, heartbeatConnection)
+end
+
+ndsAntiFallBtn.MouseButton1Click:Connect(function()
     afdEnabled = not afdEnabled
+    setToggle(ndsAntiFallBtn, "NDS Anti Fall Damage", afdEnabled)
 
     if afdEnabled then
-        phase2Button6.Text = "NDS Anti Fall Damage: ON"
-        phase2Button6.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "AFD: ON",
-            Text = "Anti fall damage enabled (touchfling not working)",
-            Duration = 2
-        })
-
-        local function setupAFD(character)
-            if not character then return end
-
-            local rootPart = character:WaitForChild("HumanoidRootPart", 1)
-            if not rootPart then return end
-
-            local heartbeatConnection
-            heartbeatConnection = game:GetService("RunService").Heartbeat:Connect(function()
-                if not afdEnabled or not rootPart.Parent then
-                    if heartbeatConnection then heartbeatConnection:Disconnect() end
-                    return
-                end
-                local velocity = rootPart.AssemblyLinearVelocity
-                rootPart.AssemblyLinearVelocity = Vector3.zero
-                game:GetService("RunService").RenderStepped:Wait()
-                if rootPart.Parent then
-                    rootPart.AssemblyLinearVelocity = velocity
-                end
-            end)
-
-            table.insert(afdConnections, heartbeatConnection)
-        end
+        notify("AFD: ON", "Anti fall damage enabled (touchfling not working)")
 
         if localPlayer.Character then
             setupAFD(localPlayer.Character)
         end
-
         table.insert(afdConnections, localPlayer.CharacterAdded:Connect(setupAFD))
     else
-        phase2Button6.Text = "NDS Anti Fall Damage: OFF"
-        phase2Button6.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "AFD: OFF",
-            Text = "Anti fall damage disabled (touchfling working)",
-            Duration = 2
-        })
+        notify("AFD: OFF", "Anti fall damage disabled (touchfling working)")
 
         for _, conn in ipairs(afdConnections) do
             if conn then
@@ -1301,15 +1013,14 @@ local function toggleAFD()
         end
         afdConnections = {}
     end
-end
+end)
 
-phase2Button6.Text = "NDS Anti Fall Damage: OFF"
-phase2Button6.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-phase2Button6.MouseButton1Click:Connect(toggleAFD)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: Anti Sit (Q3: WaitForChild вместо несуществующего метода)
+----------------------------------------------------------------------
 local noSitEnabled = false
 
-local function toggleNoSit()
+antiSitBtn.MouseButton1Click:Connect(function()
     noSitEnabled = not noSitEnabled
 
     local character = localPlayer.Character
@@ -1329,22 +1040,10 @@ local function toggleNoSit()
         end
     end
 
-    phase3Button1.Text = noSitEnabled and "Anti Sit: ON" or "Anti Sit: OFF"
-    phase3Button1.BackgroundColor3 = noSitEnabled and Color3.fromRGB(80, 20, 20) or Color3.fromRGB(60, 60, 60)
+    setToggle(antiSitBtn, "Anti Sit", noSitEnabled)
+    notify("Anti Sit", noSitEnabled and "Enabled (Can't sit)" or "Disabled (Can sit)")
+end)
 
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Anti Sit",
-        Text = noSitEnabled and "Enabled (Can't sit)" or "Disabled (Can sit)",
-        Duration = 2
-    })
-end
-
-phase3Button1.MouseButton1Click:Connect(toggleNoSit)
-
-phase3Button1.Text = "Anti Sit: OFF"
-phase3Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
--- Q3: WaitForChild("Humanoid") вместо несуществующего WaitForChildOfClass
 localPlayer.CharacterAdded:Connect(function(character)
     if noSitEnabled then
         local humanoid = character:WaitForChild("Humanoid")
@@ -1358,11 +1057,26 @@ localPlayer.CharacterAdded:Connect(function(character)
     end
 end)
 
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: Anti Conveyor
+----------------------------------------------------------------------
 local antiConveyorEnabled = false
 local antiConveyorConnection = nil
 local conveyorBlacklist = {}
 
-phase3Button2.MouseButton1Click:Connect(function()
+local function restoreConveyorVelocities()
+    for part, data in pairs(conveyorBlacklist) do
+        if part and part.Parent then
+            pcall(function()
+                part.AssemblyLinearVelocity = data.AssemblyLinearVelocity
+                part.AssemblyAngularVelocity = data.AssemblyAngularVelocity
+            end)
+        end
+    end
+    conveyorBlacklist = {}
+end
+
+antiConveyorBtn.MouseButton1Click:Connect(function()
     antiConveyorEnabled = not antiConveyorEnabled
 
     if antiConveyorEnabled then
@@ -1382,7 +1096,7 @@ phase3Button2.MouseButton1Click:Connect(function()
                             if not conveyorBlacklist[part] then
                                 conveyorBlacklist[part] = {
                                     AssemblyLinearVelocity = part.AssemblyLinearVelocity,
-                                    AssemblyAngularVelocity = part.AssemblyAngularVelocity
+                                    AssemblyAngularVelocity = part.AssemblyAngularVelocity,
                                 }
                             end
                             part.AssemblyLinearVelocity = Vector3.zero
@@ -1399,71 +1113,51 @@ phase3Button2.MouseButton1Click:Connect(function()
             end)
         end)
 
-        phase3Button2.Text = "Anti Conveyor: ON"
-        phase3Button2.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(antiConveyorBtn, "Anti Conveyor", true)
     else
         if antiConveyorConnection then
             antiConveyorConnection:Disconnect()
             antiConveyorConnection = nil
         end
 
-        for part, data in pairs(conveyorBlacklist) do
-            if part and part.Parent then
-                pcall(function()
-                    part.AssemblyLinearVelocity = data.AssemblyLinearVelocity
-                    part.AssemblyAngularVelocity = data.AssemblyAngularVelocity
-                end)
-            end
-        end
-        conveyorBlacklist = {}
-
-        phase3Button2.Text = "Anti Conveyor: OFF"
-        phase3Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        restoreConveyorVelocities()
+        setToggle(antiConveyorBtn, "Anti Conveyor", false)
     end
 end)
 
 localPlayer.CharacterAdded:Connect(function()
     if antiConveyorEnabled then
-        for part, data in pairs(conveyorBlacklist) do
-            if part and part.Parent then
-                pcall(function()
-                    part.AssemblyLinearVelocity = data.AssemblyLinearVelocity
-                    part.AssemblyAngularVelocity = data.AssemblyAngularVelocity
-                end)
-            end
-        end
-        conveyorBlacklist = {}
+        restoreConveyorVelocities()
     end
 end)
 
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: FreeCam (с экранным джойстиком)
+----------------------------------------------------------------------
 local freeCamEnabled = false
 local movePart = nil
 local currentPos = Vector3.new()
-local currentYaw = 0
-local rotateSmooth = 0.2
 local joystickGui = nil
 local outer, inner
 local sizeOuter = 110
 local sizeInner = 50
-local radius = sizeOuter/2
+local radius = sizeOuter / 2
 local center
 local dragging = false
 local activeTouch
-local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local origMinZoom = 10
 local origMaxZoom = 128
 
 _G.JoystickData = {
     DraggingLevel = 0,
-    Direction = Vector3.new(0,0,0)
+    Direction = Vector3.new(0, 0, 0),
 }
 
 local function createJoystick()
     if joystickGui then joystickGui:Destroy() end
 
     joystickGui = Instance.new("ScreenGui")
-    joystickGui.Parent = game.CoreGui
+    joystickGui.Parent = CoreGui
     joystickGui.Name = "JoystickFreeCam"
 
     outer = Instance.new("ImageLabel")
@@ -1478,12 +1172,12 @@ local function createJoystick()
     outer.Active = true
     outer.Image = "rbxasset://textures/ui/TouchControlsSheet.png"
     outer.ImageRectSize = Vector2.new(220, 220)
-    Instance.new("UICorner", outer).CornerRadius = UDim.new(1,0)
+    Instance.new("UICorner", outer).CornerRadius = UDim.new(1, 0)
 
     inner = Instance.new("ImageLabel")
     inner.Size = UDim2.fromOffset(sizeInner, sizeInner)
-    inner.Position = UDim2.new(0.5, -sizeInner/2, 0.5, -sizeInner/2)
-    inner.BackgroundColor3 = Color3.fromRGB(150,150,150)
+    inner.Position = UDim2.new(0.5, -sizeInner / 2, 0.5, -sizeInner / 2)
+    inner.BackgroundColor3 = Color3.fromRGB(150, 150, 150)
     inner.Parent = outer
     inner.BorderSizePixel = 0
     inner.ZIndex = 2
@@ -1491,7 +1185,7 @@ local function createJoystick()
     inner.Image = "rbxasset://textures/ui/TouchControlsSheet.png"
     inner.ImageRectOffset = Vector2.new(220, 0)
     inner.ImageRectSize = Vector2.new(111, 111)
-    Instance.new("UICorner", inner).CornerRadius = UDim.new(1,0)
+    Instance.new("UICorner", inner).CornerRadius = UDim.new(1, 0)
 
     local function toV2(pos)
         return Vector2.new(pos.X, pos.Y)
@@ -1507,37 +1201,35 @@ local function createJoystick()
     local function moveInner(posV2)
         local dir = posV2 - center
         local dist = math.min(dir.Magnitude, radius)
-        local offset = dir.Magnitude > 0 and dir.Unit * dist or Vector2.new(0,0)
-        inner.Position = UDim2.new(0.5, offset.X - sizeInner/2, 0.5, offset.Y - sizeInner/2)
-        local dragLevel = math.floor((dist / radius) * 100)
-        local dir3 = Vector3.new(offset.X / radius, 0, offset.Y / radius)
-        _G.JoystickData.DraggingLevel = dragLevel
-        _G.JoystickData.Direction = dir3
+        local offset = dir.Magnitude > 0 and dir.Unit * dist or Vector2.new(0, 0)
+        inner.Position = UDim2.new(0.5, offset.X - sizeInner / 2, 0.5, offset.Y - sizeInner / 2)
+        _G.JoystickData.DraggingLevel = math.floor((dist / radius) * 100)
+        _G.JoystickData.Direction = Vector3.new(offset.X / radius, 0, offset.Y / radius)
     end
 
     local function animatePress()
         TweenService:Create(outer, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
             Size = UDim2.fromOffset(sizeOuter * 1.1, sizeOuter * 1.1),
-            BackgroundColor3 = Color3.fromRGB(120,120,120)
+            BackgroundColor3 = Color3.fromRGB(120, 120, 120),
         }):Play()
         TweenService:Create(inner, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
             Size = UDim2.fromOffset(sizeInner * 1.2, sizeInner * 1.2),
-            BackgroundColor3 = Color3.fromRGB(200,200,200)
+            BackgroundColor3 = Color3.fromRGB(200, 200, 200),
         }):Play()
     end
 
     local function animateRelease()
         TweenService:Create(outer, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
             Size = UDim2.fromOffset(sizeOuter, sizeOuter),
-            BackgroundColor3 = Color3.fromRGB(80,80,80)
+            BackgroundColor3 = Color3.fromRGB(80, 80, 80),
         }):Play()
         TweenService:Create(inner, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
             Size = UDim2.fromOffset(sizeInner, sizeInner),
-            BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         }):Play()
     end
 
-    for _, obj in ipairs({outer, inner}) do
+    for _, obj in ipairs({ outer, inner }) do
         obj.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.Touch and not dragging then
                 updateCenter()
@@ -1559,9 +1251,9 @@ local function createJoystick()
         if dragging and activeTouch and input == activeTouch then
             dragging = false
             activeTouch = nil
-            inner.Position = UDim2.new(0.5, -sizeInner/2, 0.5, -sizeInner/2)
+            inner.Position = UDim2.new(0.5, -sizeInner / 2, 0.5, -sizeInner / 2)
             _G.JoystickData.DraggingLevel = 0
-            _G.JoystickData.Direction = Vector3.new(0,0,0)
+            _G.JoystickData.Direction = Vector3.new(0, 0, 0)
             animateRelease()
         end
     end)
@@ -1592,15 +1284,10 @@ local function enableFreeCam()
     localPlayer.CameraMinZoomDistance = 0
     localPlayer.CameraMaxZoomDistance = 0
 
-    phase3Button3.Text = "FreeCam: ON"
-    phase3Button3.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+    setToggle(freeCamBtn, "FreeCam", true)
     freeCamEnabled = true
 
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "FreeCam",
-        Text = "Активирован (используйте джойстик)",
-        Duration = 3
-    })
+    notify("FreeCam", "Активирован (используйте джойстик)", 3)
 end
 
 local function disableFreeCam()
@@ -1622,8 +1309,7 @@ local function disableFreeCam()
         joystickGui = nil
     end
 
-    phase3Button3.Text = "FreeCam: OFF"
-    phase3Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    setToggle(freeCamBtn, "FreeCam", false)
     freeCamEnabled = false
 end
 
@@ -1652,7 +1338,7 @@ local function updateFreeCam(dt)
     movePart.CFrame = CFrame.new(currentPos) * CFrame.Angles(0, yaw, 0)
 end
 
-phase3Button3.MouseButton1Click:Connect(function()
+freeCamBtn.MouseButton1Click:Connect(function()
     if freeCamEnabled then
         disableFreeCam()
     else
@@ -1660,38 +1346,36 @@ phase3Button3.MouseButton1Click:Connect(function()
     end
 end)
 
-local renderSteppedConn
-renderSteppedConn = game:GetService("RunService").RenderStepped:Connect(function(dt)
+RunService.RenderStepped:Connect(function(dt)
     updateFreeCam(dt)
 end)
 
-game:GetService("UserInputService").WindowFocusReleased:Connect(function()
+UIS.WindowFocusReleased:Connect(function()
     if freeCamEnabled then
         disableFreeCam()
     end
 end)
 
-phase3Button3.Text = "FreeCam: OFF"
-phase3Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: Invis
+----------------------------------------------------------------------
 local invisibilityEnabled = false
 local invisibleParts = {}
 local invisibilityConnection = nil
 local invisibilityCooldown = false
 
-phase3Button4.MouseButton1Click:Connect(function()
+invisBtn.MouseButton1Click:Connect(function()
     if invisibilityCooldown then return end
     invisibilityCooldown = true
 
     invisibilityEnabled = not invisibilityEnabled
 
     if invisibilityEnabled then
-        phase3Button4.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-        phase3Button4.Text = "Invis: ON"
+        setToggle(invisBtn, "Invis", true)
 
-        local playerCharacter = game.Players.LocalPlayer.Character
-        local playerHumanoid = playerCharacter:WaitForChild("Humanoid")
-        local playerRootPart = playerCharacter:WaitForChild("HumanoidRootPart")
+        local playerCharacter = localPlayer.Character
+        playerCharacter:WaitForChild("Humanoid")
+        playerCharacter:WaitForChild("HumanoidRootPart")
         invisibleParts = {}
 
         for _, descendant in pairs(playerCharacter:GetDescendants()) do
@@ -1705,15 +1389,14 @@ phase3Button4.MouseButton1Click:Connect(function()
             invisibilityConnection:Disconnect()
         end
 
-        invisibilityConnection = game:GetService("RunService").Heartbeat:Connect(function()
+        invisibilityConnection = RunService.Heartbeat:Connect(function()
             if not invisibilityEnabled then return end
 
-            local character = game.Players.LocalPlayer.Character
+            local character = localPlayer.Character
             if not character then return end
 
             local humanoid = character:FindFirstChild("Humanoid")
             local rootPart = character:FindFirstChild("HumanoidRootPart")
-
             if not humanoid or not rootPart then return end
 
             local originalCFrame = rootPart.CFrame
@@ -1724,14 +1407,13 @@ phase3Button4.MouseButton1Click:Connect(function()
             rootPart.CFrame = teleportCFrame
             humanoid.CameraOffset = offsetPosition
 
-            game:GetService("RunService").RenderStepped:Wait()
+            RunService.RenderStepped:Wait()
 
             rootPart.CFrame = originalCFrame
             humanoid.CameraOffset = originalCameraOffset
         end)
     else
-        phase3Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-        phase3Button4.Text = "Invis: OFF"
+        setToggle(invisBtn, "Invis", false)
 
         if invisibilityConnection then
             invisibilityConnection:Disconnect()
@@ -1750,9 +1432,9 @@ phase3Button4.MouseButton1Click:Connect(function()
     invisibilityCooldown = false
 end)
 
-phase3Button4.Text = "Invis: OFF"
-phase3Button4.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 3: Anti Ragdoll
+----------------------------------------------------------------------
 local antiRagdollEnabled = false
 local antiRagdollDisconnectFunc = nil
 
@@ -1763,9 +1445,9 @@ local function createAntiRagdoll(character)
     humanoid.PlatformStand = false
 
     local function onStateChanged(_, newState)
-        if newState == Enum.HumanoidStateType.Physics or 
-           newState == Enum.HumanoidStateType.FallingDown or 
-           newState == Enum.HumanoidStateType.Ragdoll then
+        if newState == Enum.HumanoidStateType.Physics
+            or newState == Enum.HumanoidStateType.FallingDown
+            or newState == Enum.HumanoidStateType.Ragdoll then
             humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
     end
@@ -1780,7 +1462,8 @@ local function createAntiRagdoll(character)
     table.insert(connections, humanoid:GetPropertyChangedSignal("PlatformStand"):Connect(onPlatformStandChanged))
 
     return function()
-        for _, connection in ipairs(connections) do            connection:Disconnect()
+        for _, conn in ipairs(connections) do
+            conn:Disconnect()
         end
         table.clear(connections)
     end
@@ -1796,7 +1479,7 @@ local function setupAntiRagdoll()
     end
 end
 
-phase3Button5.MouseButton1Click:Connect(function()
+antiRagdollBtn.MouseButton1Click:Connect(function()
     antiRagdollEnabled = not antiRagdollEnabled
 
     if antiRagdollEnabled then
@@ -1805,17 +1488,14 @@ phase3Button5.MouseButton1Click:Connect(function()
         end
 
         setupAntiRagdoll()
-
-        phase3Button5.Text = "Anti Ragdoll: ON"
-        phase3Button5.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(antiRagdollBtn, "Anti Ragdoll", true)
     else
         if antiRagdollDisconnectFunc then
             antiRagdollDisconnectFunc()
             antiRagdollDisconnectFunc = nil
         end
 
-        phase3Button5.Text = "Anti Ragdoll: OFF"
-        phase3Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(antiRagdollBtn, "Anti Ragdoll", false)
     end
 end)
 
@@ -1828,16 +1508,12 @@ localPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-phase3Button5.Text = "Anti Ragdoll: OFF"
-phase3Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
--- Q1: единственное подключение Punch Fling
-phase3Button6.MouseButton1Click:Connect(function()
-    loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling",true))()
-end)
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 1: Noclip
+----------------------------------------------------------------------
 local function enableNoclip()
     if SteppedConnection then return end
+
     SteppedConnection = RunService.Stepped:Connect(function()
         local character = localPlayer.Character
         if character then
@@ -1854,6 +1530,7 @@ local function disableNoclip()
     if SteppedConnection then
         SteppedConnection:Disconnect()
         SteppedConnection = nil
+
         local character = localPlayer.Character
         if character then
             for _, v in pairs(character:GetChildren()) do
@@ -1865,77 +1542,40 @@ local function disableNoclip()
     end
 end
 
-local function toggleNoclip()
+noclipBtn.MouseButton1Click:Connect(function()
     isNoclipEnabled = not isNoclipEnabled
+    setToggle(noclipBtn, "Noclip", isNoclipEnabled)
 
     if isNoclipEnabled then
-        loadBtn.Text = "Noclip: ON"
-        loadBtn.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
         enableNoclip()
     else
-        loadBtn.Text = "Noclip: OFF"
-        loadBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
         disableNoclip()
     end
-end
+end)
 
-loadBtn.MouseButton1Click:Connect(toggleNoclip)
-
-localPlayer.CharacterAdded:Connect(function(character)
+localPlayer.CharacterAdded:Connect(function()
     if isNoclipEnabled then
         enableNoclip()
     end
 end)
 
-local btnCorner = Instance.new("UICorner")
-btnCorner.CornerRadius = UDim.new(0, 6)
-btnCorner.Parent = toggleBtnMain
-btnCorner:Clone().Parent = toggleBtnMode
-btnCorner:Clone().Parent = touchFlingBtn
-btnCorner:Clone().Parent = antiFlingBtn
-btnCorner:Clone().Parent = antiKillBtn
-btnCorner:Clone().Parent = loadBtn
-btnCorner:Clone().Parent = phase2Button1
-btnCorner:Clone().Parent = phase2Button2
-btnCorner:Clone().Parent = phase2Button3
-btnCorner:Clone().Parent = phase2Button4
-btnCorner:Clone().Parent = phase2Button5
-btnCorner:Clone().Parent = phase2Button6
-btnCorner:Clone().Parent = phase3Button1
-btnCorner:Clone().Parent = phase3Button2
-btnCorner:Clone().Parent = phase3Button3
-btnCorner:Clone().Parent = phase3Button4
-btnCorner:Clone().Parent = phase3Button5
-btnCorner:Clone().Parent = phase3Button6
-btnCorner:Clone().Parent = phase4Button1
-btnCorner:Clone().Parent = phase4Button2
-btnCorner:Clone().Parent = phase4Button3
-btnCorner:Clone().Parent = phase4Button4
-btnCorner:Clone().Parent = phase4Button5
-
-local function setCanCollideOfModelDescendants(model, bval)
-    if not model then
-        return
-    end
-    for i, v in pairs(model:GetDescendants()) do
-        if v:IsA("BasePart") then
-            v.CanCollide = bval
-        end
-    end
-end
-
+----------------------------------------------------------------------
+-- СТРАНИЦА 1: Anti Kill Parts
+----------------------------------------------------------------------
 local antiKillPartsLoop = nil
 
 local function startAntiKillPartsLoop()
     if antiKillPartsLoop then antiKillPartsLoop:Disconnect() end
-    antiKillPartsLoop = game:GetService("RunService").Heartbeat:Connect(function()
+
+    antiKillPartsLoop = RunService.Heartbeat:Connect(function()
         if not AntiKillPartsEnabled then return end
+
         local character = localPlayer.Character
         if not character then return end
         local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
         if not humanoidRootPart then return end
-        local parts = workspace:GetPartBoundsInRadius(humanoidRootPart.Position, 10)
-        for _, part in ipairs(parts) do
+
+        for _, part in ipairs(workspace:GetPartBoundsInRadius(humanoidRootPart.Position, 10)) do
             part.CanTouch = false
         end
     end)
@@ -1943,80 +1583,76 @@ end
 
 antiKillBtn.MouseButton1Click:Connect(function()
     AntiKillPartsEnabled = not AntiKillPartsEnabled
+    setToggle(antiKillBtn, "Anti Kill Parts", AntiKillPartsEnabled)
+
     if AntiKillPartsEnabled then
-        antiKillBtn.Text = "Anti Kill Parts: ON"
-        antiKillBtn.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
         startAntiKillPartsLoop()
     else
-        antiKillBtn.Text = "Anti Kill Parts: OFF"
-        antiKillBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
         if antiKillPartsLoop then antiKillPartsLoop:Disconnect(); antiKillPartsLoop = nil end
+
         local character = localPlayer.Character
         if character and character:FindFirstChild("HumanoidRootPart") then
-            local parts = workspace:GetPartBoundsInRadius(character.HumanoidRootPart.Position, 10)
-            for _, part in ipairs(parts) do
+            for _, part in ipairs(workspace:GetPartBoundsInRadius(character.HumanoidRootPart.Position, 10)) do
                 part.CanTouch = true
             end
         end
     end
 end)
 
-local function toggleAntiFling()
+----------------------------------------------------------------------
+-- СТРАНИЦА 1: Anti Fling
+----------------------------------------------------------------------
+local function setCanCollideOfModelDescendants(model, bval)
+    if not model then return end
+
+    for _, v in pairs(model:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.CanCollide = bval
+        end
+    end
+end
+
+antiFlingBtn.MouseButton1Click:Connect(function()
     AntiFlingEnabled = not AntiFlingEnabled
+    setToggle(antiFlingBtn, "Anti Fling", AntiFlingEnabled)
 
-    if AntiFlingEnabled then
-        antiFlingBtn.Text = "Anti Fling: ON"
-        antiFlingBtn.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
-        for i, v in pairs(Players:GetPlayers()) do
-            if v ~= Players.LocalPlayer and v.Character then
-                setCanCollideOfModelDescendants(v.Character, false)
-            end
-        end
-    else
-        antiFlingBtn.Text = "Anti Fling: OFF"
-        antiFlingBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-        for i, v in pairs(Players:GetPlayers()) do
-            if v ~= Players.LocalPlayer and v.Character then
-                setCanCollideOfModelDescendants(v.Character, true)
-            end
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= localPlayer and v.Character then
+            setCanCollideOfModelDescendants(v.Character, not AntiFlingEnabled)
         end
     end
-end
+end)
 
-antiFlingBtn.MouseButton1Click:Connect(toggleAntiFling)
-
-for i, v in pairs(Players:GetPlayers()) do
-    if v ~= Players.LocalPlayer then
-        RunService.Stepped:Connect(function()
-            if AntiFlingEnabled and v.Character then
-                setCanCollideOfModelDescendants(v.Character, false)
-            end
-        end)
-    end
-end
-
-Players.PlayerAdded:Connect(function(plr)
+local function watchPlayerForAntiFling(plr)
     RunService.Stepped:Connect(function()
         if AntiFlingEnabled and plr.Character then
             setCanCollideOfModelDescendants(plr.Character, false)
         end
     end)
-end)
+end
 
--- Q9: один цикл fling() на Touch Fling, без дублирования при респавне
+for _, v in pairs(Players:GetPlayers()) do
+    if v ~= localPlayer then
+        watchPlayerForAntiFling(v)
+    end
+end
+
+Players.PlayerAdded:Connect(watchPlayerForAntiFling)
+
+----------------------------------------------------------------------
+-- СТРАНИЦА 1: Touch Fling (Q9: один цикл на всё время)
+----------------------------------------------------------------------
 local flingLoopRunning = false
 
-local function fling()
+local function touchFlingLoop()
     if flingLoopRunning then return end
     flingLoopRunning = true
-    local lp = Players.LocalPlayer
+
     local c, hrp, vel, movel = nil, nil, nil, 0.1
 
     while hiddenfling do
         RunService.Heartbeat:Wait()
-        c = lp.Character
+        c = localPlayer.Character
         hrp = c and c:FindFirstChild("HumanoidRootPart")
 
         if hrp then
@@ -2033,28 +1669,26 @@ local function fling()
     flingLoopRunning = false
 end
 
-local function toggleTouchFling()
+touchFlingBtn.MouseButton1Click:Connect(function()
     hiddenfling = not hiddenfling
+    setToggle(touchFlingBtn, "Touch Fling", hiddenfling)
 
     if hiddenfling then
-        touchFlingBtn.Text = "Touch Fling: ON"
-        touchFlingBtn.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-        task.spawn(fling)
-    else
-        touchFlingBtn.Text = "Touch Fling: OFF"
-        touchFlingBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-    end
-end
-
-touchFlingBtn.MouseButton1Click:Connect(toggleTouchFling)
-
--- при респавне цикл сам подхватит новый персонаж, новый не запускаем
-localPlayer.CharacterAdded:Connect(function()
-    if hiddenfling then
-        task.spawn(fling)
+        task.spawn(touchFlingLoop)
     end
 end)
 
+-- при респавне цикл сам подхватит новый персонаж; если цикл уже живой —
+-- второй не запускаем (защита от дублирования)
+localPlayer.CharacterAdded:Connect(function()
+    if hiddenfling then
+        task.spawn(touchFlingLoop)
+    end
+end)
+
+----------------------------------------------------------------------
+-- ФЛИНГ: общие помощники
+----------------------------------------------------------------------
 local function sortPlayersAlphabetically(players)
     table.sort(players, function(a, b)
         return string.lower(a.Name) < string.lower(b.Name)
@@ -2062,39 +1696,36 @@ local function sortPlayersAlphabetically(players)
     return players
 end
 
+local function chooseTargetPart(rootPart, head)
+    if rootPart and head then
+        if (rootPart.CFrame.p - head.CFrame.p).Magnitude > 5 then
+            return head
+        end
+        return rootPart
+    end
+    return rootPart or head
+end
+
+----------------------------------------------------------------------
+-- РЕЖИМ 1: SkidFling
+----------------------------------------------------------------------
 local function SkidFling(TargetPlayer, duration)
-    local startTime = tick()
     local Character = localPlayer.Character
     local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
     local RootPart = Humanoid and Humanoid.RootPart
 
     local TCharacter = TargetPlayer.Character
-    local THumanoid
-    local TRootPart
-    local THead
-    local Accessory
-    local Handle
-
-    if TCharacter:FindFirstChildOfClass("Humanoid") then
-        THumanoid = TCharacter:FindFirstChildOfClass("Humanoid")
-    end
-    if THumanoid and THumanoid.RootPart then
-        TRootPart = THumanoid.RootPart
-    end
-    if TCharacter:FindFirstChild("Head") then
-        THead = TCharacter.Head
-    end
-    if TCharacter:FindFirstChildOfClass("Accessory") then
-        Accessory = TCharacter:FindFirstChildOfClass("Accessory")
-    end
-    if Accessory and Accessory:FindFirstChild("Handle") then
-        Handle = Accessory.Handle
-    end
+    local THumanoid = TCharacter:FindFirstChildOfClass("Humanoid")
+    local TRootPart = THumanoid and THumanoid.RootPart
+    local THead = TCharacter:FindFirstChild("Head")
+    local Accessory = TCharacter:FindFirstChildOfClass("Accessory")
+    local Handle = Accessory and Accessory:FindFirstChild("Handle")
 
     if Character and Humanoid and RootPart then
         if RootPart.Velocity.Magnitude < 50 then
             getgenv().OldPos = RootPart.CFrame
         end
+
         if THead then
             workspace.CurrentCamera.CameraSubject = THead
         elseif not THead and Handle then
@@ -2102,6 +1733,7 @@ local function SkidFling(TargetPlayer, duration)
         elseif THumanoid and TRootPart then
             workspace.CurrentCamera.CameraSubject = THumanoid
         end
+
         if not TCharacter:FindFirstChildWhichIsA("BasePart") then
             return
         end
@@ -2118,63 +1750,45 @@ local function SkidFling(TargetPlayer, duration)
             local Time = tick()
             local Angle = 0
 
+            local function hit(pos, angleX)
+                FPos(BasePart, pos, CFrame.Angles(angleX, 0, 0))
+                task.wait()
+            end
+
             repeat
                 if RootPart and THumanoid then
                     if BasePart.Velocity.Magnitude < 50 then
                         Angle = Angle + 100
+                        local rad = math.rad(Angle)
 
-                        FPos(BasePart, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle),0 ,0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(2.25, 1.5, -2.25) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(-2.25, -1.5, 2.25) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(Angle), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection,CFrame.Angles(math.rad(Angle), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection,CFrame.Angles(math.rad(Angle), 0, 0))
-                        task.wait()
+                        hit(CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, rad)
+                        hit(CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, rad)
+                        hit(CFrame.new(2.25, 1.5, -2.25) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, rad)
+                        hit(CFrame.new(-2.25, -1.5, 2.25) + THumanoid.MoveDirection * BasePart.Velocity.Magnitude / 1.25, rad)
+                        hit(CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection, rad)
+                        hit(CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection, rad)
                     else
-                        FPos(BasePart, CFrame.new(0, 1.5, THumanoid.WalkSpeed), CFrame.Angles(math.rad(90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, -THumanoid.WalkSpeed), CFrame.Angles(0, 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, 1.5, THumanoid.WalkSpeed), CFrame.Angles(math.rad(90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, 1.5, TRootPart.Velocity.Magnitude / 1.25), CFrame.Angles(math.rad(90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, -TRootPart.Velocity.Magnitude / 1.25), CFrame.Angles(0, 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, 1.5, TRootPart.Velocity.Magnitude / 1.25), CFrame.Angles(math.rad(90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5 ,0), CFrame.Angles(math.rad(-90), 0, 0))
-                        task.wait()
-
-                        FPos(BasePart, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0))
-                        task.wait()
+                        hit(CFrame.new(0, 1.5, THumanoid.WalkSpeed), math.rad(90))
+                        hit(CFrame.new(0, -1.5, -THumanoid.WalkSpeed), 0)
+                        hit(CFrame.new(0, 1.5, THumanoid.WalkSpeed), math.rad(90))
+                        hit(CFrame.new(0, 1.5, TRootPart.Velocity.Magnitude / 1.25), math.rad(90))
+                        hit(CFrame.new(0, -1.5, -TRootPart.Velocity.Magnitude / 1.25), 0)
+                        hit(CFrame.new(0, 1.5, TRootPart.Velocity.Magnitude / 1.25), math.rad(90))
+                        hit(CFrame.new(0, -1.5, 0), math.rad(90))
+                        hit(CFrame.new(0, -1.5, 0), 0)
+                        hit(CFrame.new(0, -1.5, 0), math.rad(-90))
+                        hit(CFrame.new(0, -1.5, 0), 0)
                     end
                 else
                     break
                 end
-            until not flingActive or BasePart.Velocity.Magnitude > 500 or BasePart.Parent ~= TargetPlayer.Character or TargetPlayer.Parent ~= Players or not TargetPlayer.Character == TCharacter or THumanoid.Sit or tick() > Time + TimeToWait
+            until not flingActive
+                or BasePart.Velocity.Magnitude > 500
+                or BasePart.Parent ~= TargetPlayer.Character
+                or TargetPlayer.Parent ~= Players
+                or not TargetPlayer.Character == TCharacter -- Q7 (намеренно)
+                or THumanoid.Sit
+                or tick() > Time + TimeToWait
         end
 
         local previousDestroyHeight = workspace.FallenPartsDestroyHeight
@@ -2188,18 +1802,9 @@ local function SkidFling(TargetPlayer, duration)
 
         Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
 
-        if TRootPart and THead then
-            if (TRootPart.CFrame.p - THead.CFrame.p).Magnitude > 5 then
-                SFBasePart(THead)
-            else
-                SFBasePart(TRootPart)
-            end
-        elseif TRootPart and not THead then
-            SFBasePart(TRootPart)
-        elseif not TRootPart and THead then
-            SFBasePart(THead)
-        elseif not TRootPart and not THead and Accessory and Handle then
-            SFBasePart(Handle)
+        local targetPart = chooseTargetPart(TRootPart, THead) or Handle
+        if targetPart then
+            SFBasePart(targetPart)
         end
 
         BV:Destroy()
@@ -2219,8 +1824,16 @@ local function SkidFling(TargetPlayer, duration)
             end
             task.wait()
         until not flingActive or (RootPart and getgenv().OldPos and (RootPart.Position - getgenv().OldPos.p).Magnitude < 25)
+
         workspace.FallenPartsDestroyHeight = previousDestroyHeight
     end
+end
+
+----------------------------------------------------------------------
+-- РЕЖИМ 2: shhhlol
+----------------------------------------------------------------------
+local function randomFlip()
+    return math.random(1, 2) == 1 and math.rad(0) or math.rad(180)
 end
 
 local function shhhlol(TargetPlayer)
@@ -2245,6 +1858,11 @@ local function shhhlol(TargetPlayer)
             RootPart.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
         end
 
+        local function randomHit(comkid, pos)
+            mmmm(comkid, pos, CFrame.Angles(randomFlip(), randomFlip(), randomFlip()))
+            task.wait()
+        end
+
         local function wtf(comkid)
             local TimeToWait = 0.134
             local Time = tick()
@@ -2255,38 +1873,9 @@ local function shhhlol(TargetPlayer)
             repeat
                 if RootPart and THumanoid then
                     if comkid.Velocity.Magnitude < 30 then
-                        mmmm(
-                            comkid,
-                            CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 5,
-                            CFrame.Angles(
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180)
-                            )
-                        )
-                        task.wait()
-
-                        mmmm(
-                            comkid,
-                            CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 1.25,
-                            CFrame.Angles(
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180)
-                            )
-                        )
-                        task.wait()
-
-                        mmmm(
-                            comkid,
-                            CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 1.25,
-                            CFrame.Angles(
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180),
-                                math.random(1, 2) == 1 and math.rad(0) or math.rad(180)
-                            )
-                        )
-                        task.wait()
+                        randomHit(comkid, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 5)
+                        randomHit(comkid, CFrame.new(0, 1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 1.25)
+                        randomHit(comkid, CFrame.new(0, -1.5, 0) + THumanoid.MoveDirection * comkid.Velocity.Magnitude / 1.25)
                     else
                         mmmm(comkid, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(0), 0, 0))
                         task.wait()
@@ -2294,13 +1883,13 @@ local function shhhlol(TargetPlayer)
                 else
                     break
                 end
-            until comkid.Velocity.Magnitude > 1000 or 
-                  comkid.Parent ~= TargetPlayer.Character or
-                  TargetPlayer.Parent ~= Players or
-                  not TargetPlayer.Character == TCharacter or
-                  Humanoid.Health <= 0 or
-                  tick() > Time + TimeToWait or
-                  not flingActive
+            until comkid.Velocity.Magnitude > 1000
+                or comkid.Parent ~= TargetPlayer.Character
+                or TargetPlayer.Parent ~= Players
+                or not TargetPlayer.Character == TCharacter -- Q7 (намеренно)
+                or Humanoid.Health <= 0
+                or tick() > Time + TimeToWait
+                or not flingActive
 
             Att1:Destroy()
             Att2:Destroy()
@@ -2326,16 +1915,9 @@ local function shhhlol(TargetPlayer)
         BodyPosition.MaxForce = Vector3.new(-9e9, 9e9, -9e9)
         BodyPosition.P = -9e9
 
-        if TRootPart and THead then
-            if (TRootPart.CFrame.p - THead.CFrame.p).Magnitude > 5 then
-                wtf(THead)
-            else
-                wtf(TRootPart)
-            end
-        elseif TRootPart and not THead then
-            wtf(TRootPart)
-        elseif not TRootPart and THead then
-            wtf(THead)
+        local targetPart = chooseTargetPart(TRootPart, THead)
+        if targetPart then
+            wtf(targetPart)
         end
 
         BV:Destroy()
@@ -2360,17 +1942,19 @@ local function shhhlol(TargetPlayer)
     end
 end
 
+----------------------------------------------------------------------
+-- РЕЖИМЫ 3 и 4: предсказание позиции, yeet, click fling
+----------------------------------------------------------------------
 local PREDICT = {
-    PingScale   = 1.0,  -- множитель на GetNetworkPing(), подбирается в игре
-    MaxLeadTime = 0.4,  -- секунд, потолок для пинга
-    MaxLead     = 25,   -- студов, потолок смещения (не откалибровано)
+    PingScale   = 1.0,
+    MaxLeadTime = 0.4,
+    MaxLead     = 25,
 }
 
--- Возвращает позицию детали цели, сдвинутую вперёд на ping.
 local function predictPosition(part)
     local pos = part.Position
     local vel = part.AssemblyLinearVelocity
-    if not (vel.Magnitude < 1000) then return pos end -- NaN или цель уже улетела
+    if not (vel.Magnitude < 1000) then return pos end
 
     local ping = math.clamp(localPlayer:GetNetworkPing() * PREDICT.PingScale, 0, PREDICT.MaxLeadTime)
 
@@ -2380,7 +1964,7 @@ local function predictPosition(part)
     end
 
     local dy = 0
-    if math.abs(vel.Y) > 2 then -- считаем, что цель в воздухе
+    if math.abs(vel.Y) > 2 then
         dy = vel.Y * ping - 0.5 * workspace.Gravity * ping * ping
         dy = math.clamp(dy, -PREDICT.MaxLead, PREDICT.MaxLead)
     end
@@ -2451,7 +2035,6 @@ local function yeet(targetPlayer, duration)
     return ok
 end
 
--- Режим 4: Click Fling (по схеме из чужого скрипта «Universal Click Fling Tool»).
 local CLICK = {
     Duration     = 8,
     LiftVelocity = 1e6,
@@ -2536,16 +2119,50 @@ local function clickFling(targetPlayer, duration)
     return ok
 end
 
+local FLING_MODES = { SkidFling, shhhlol, yeet, clickFling }
+
 local function runFlingMode(player, duration)
-    if flingMode == 1 then
-        SkidFling(player, duration)
-    elseif flingMode == 2 then
-        shhhlol(player)
-    elseif flingMode == 3 then
-        yeet(player, duration)
-    elseif flingMode == 4 then
-        clickFling(player, duration)
+    local mode = FLING_MODES[flingMode]
+    if mode then
+        mode(player, duration)
     end
+end
+
+----------------------------------------------------------------------
+-- ВЫБОР ЦЕЛЕЙ
+----------------------------------------------------------------------
+local function parseSearchTerms(input)
+    local terms = {}
+    for term in string.gmatch(input, "([^,]+)") do
+        term = string.match(term, "^%s*(.-)%s*$")
+        if term ~= "" then
+            table.insert(terms, term)
+        end
+    end
+    return terms
+end
+
+local function playerMatchesTerms(player, terms)
+    local playerName = string.lower(player.Name)
+    local displayName = player.DisplayName and string.lower(player.DisplayName) or ""
+
+    for _, term in ipairs(terms) do
+        if string.find(playerName, term) or string.find(displayName, term) then
+            return true
+        end
+    end
+    return false
+end
+
+local function isNonFriend(player)
+    local success, isFriend = pcall(function()
+        return player:IsFriendsWith(localPlayer.UserId)
+    end)
+    return not (success and isFriend)
+end
+
+local function isMassInput(input)
+    return input == "all" or input == "nonfriends"
 end
 
 local function getPlayers(input)
@@ -2561,36 +2178,16 @@ local function getPlayers(input)
         players = sortPlayersAlphabetically(players)
     elseif input == "nonfriends" then
         for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= localPlayer then
-                local success, isFriend = pcall(function()
-                    return player:IsFriendsWith(localPlayer.UserId)
-                end)
-                if not (success and isFriend) then
-                    table.insert(players, player)
-                end
+            if player ~= localPlayer and isNonFriend(player) then
+                table.insert(players, player)
             end
         end
         players = sortPlayersAlphabetically(players)
     else
-        local searchTerms = {}
-        for term in string.gmatch(input, "([^,]+)") do
-            term = string.match(term, "^%s*(.-)%s*$")
-            if term ~= "" then
-                table.insert(searchTerms, term)
-            end
-        end
-
+        local terms = parseSearchTerms(input)
         for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= localPlayer then
-                local playerName = string.lower(player.Name)
-                local displayName = player.DisplayName and string.lower(player.DisplayName) or ""
-
-                for _, term in ipairs(searchTerms) do
-                    if string.find(playerName, term) or string.find(displayName, term) then
-                        table.insert(players, player)
-                        break
-                    end
-                end
+            if player ~= localPlayer and playerMatchesTerms(player, terms) then
+                table.insert(players, player)
             end
         end
     end
@@ -2605,40 +2202,21 @@ local function updateStatus()
             activeCount = activeCount + 1
         end
     end
-    statusLabel.Text = "Status: Flinging "..activeCount.." players"
+    statusLabel.Text = "Status: Flinging " .. activeCount .. " players"
 end
 
 local function addPlayerToProcessed(player)
     if not player or player == localPlayer then return end
 
-    local matchesFilter = false
     local input = string.lower(currentInput)
+    local matchesFilter
 
     if input == "all" then
         matchesFilter = true
     elseif input == "nonfriends" then
-        local success, isFriend = pcall(function()
-            return player:IsFriendsWith(localPlayer.UserId)
-        end)
-        matchesFilter = not (success and isFriend)
+        matchesFilter = isNonFriend(player)
     else
-        local searchTerms = {}
-        for term in string.gmatch(input, "([^,]+)") do
-            term = string.match(term, "^%s*(.-)%s*$")
-            if term ~= "" then
-                table.insert(searchTerms, term)
-            end
-        end
-
-        local playerName = string.lower(player.Name)
-        local displayName = player.DisplayName and string.lower(player.DisplayName) or ""
-
-        for _, term in ipairs(searchTerms) do
-            if string.find(playerName, term) or string.find(displayName, term) then
-                matchesFilter = true
-                break
-            end
-        end
+        matchesFilter = playerMatchesTerms(player, parseSearchTerms(input))
     end
 
     if matchesFilter then
@@ -2647,6 +2225,13 @@ local function addPlayerToProcessed(player)
     end
 end
 
+local function currentDuration()
+    return isMassInput(currentInput) and 1.5 or nil
+end
+
+----------------------------------------------------------------------
+-- ФЛИНГ: главный цикл и кнопки
+----------------------------------------------------------------------
 local function flingPlayers()
     local players = {}
     for player, _ in pairs(processedPlayers) do
@@ -2655,7 +2240,7 @@ local function flingPlayers()
         end
     end
 
-    if currentInput == "all" or currentInput == "nonfriends" then
+    if isMassInput(currentInput) then
         players = sortPlayersAlphabetically(players)
     end
 
@@ -2663,9 +2248,8 @@ local function flingPlayers()
         if not flingActive then break end
 
         if player and player.Character and player.Character.Parent ~= nil then
-            local duration = (currentInput == "all" or currentInput == "nonfriends") and 1.5 or nil
-            statusLabel.Text = "Status: Flinging "..player.Name
-            runFlingMode(player, duration)
+            statusLabel.Text = "Status: Flinging " .. player.Name
+            runFlingMode(player, currentDuration())
         end
     end
 
@@ -2677,7 +2261,7 @@ local function flingPlayers()
 end
 
 local function toggleFlingMode()
-    flingMode = flingMode % 4 + 1
+    flingMode = flingMode % #FLING_MODES + 1
     toggleBtnMode.Text = tostring(flingMode)
 end
 
@@ -2699,13 +2283,11 @@ local function toggleFling()
             addPlayerToProcessed(player)
         end
 
-        toggleBtnMain.Text = "Fling Players: ON"
-        toggleBtnMain.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(toggleBtnMain, "Fling Players", true)
 
         coroutine.wrap(flingPlayers)()
     else
-        toggleBtnMain.Text = "Fling Players: OFF"
-        toggleBtnMain.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(toggleBtnMain, "Fling Players", false)
         statusLabel.Text = "Status: Stopped"
         processedPlayers = {}
     end
@@ -2717,7 +2299,7 @@ toggleBtnMain.MouseButton1Click:Connect(toggleFling)
 Players.PlayerAdded:Connect(function(player)
     if not flingActive then return end
     addPlayerToProcessed(player)
-    local duration = (currentInput == "all" or currentInput == "nonfriends") and 1.5 or nil
+    local duration = currentDuration()
     if player.Character then
         runFlingMode(player, duration)
     else
@@ -2738,11 +2320,11 @@ localPlayer.CharacterAdded:Connect(function()
 end)
 
 localPlayer.CharacterAdded:Connect(function(character)
-    if isStrengthened then
-        manageStrength(character, true)
+    if strength.enabled then
+        strength.apply(character, true)
     end
-    if densityEnabled then
-        manageDensity(character, true)
+    if lightness.enabled then
+        lightness.apply(character, true)
     end
     if autoEquipEnabled and autoEquipToolName then
         task.wait(0.5)
@@ -2750,6 +2332,9 @@ localPlayer.CharacterAdded:Connect(function(character)
     end
 end)
 
+----------------------------------------------------------------------
+-- FPD Protection (команда ";fpd" в поле ника)
+----------------------------------------------------------------------
 local fpdProtectionEnabled = false
 local fpdProtectionLoop = nil
 local oldNewIndex = nil
@@ -2768,14 +2353,12 @@ local function lockInterface(lock)
             statusLabel.Text = "Status: FPD Protection Active"
         end
     else
-        toggleBtnMain.Text = "Fling Players: OFF"
-        toggleBtnMain.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(toggleBtnMain, "Fling Players", false)
         toggleBtnMain.AutoButtonColor = true
 
         if wasFlingActiveBeforeFPD and not flingActive then
             flingActive = true
-            toggleBtnMain.Text = "Fling Players: ON"
-            toggleBtnMain.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+            setToggle(toggleBtnMain, "Fling Players", true)
             coroutine.wrap(flingPlayers)()
         end
     end
@@ -2803,21 +2386,17 @@ local function toggleFPDProtection()
         setreadonly(mt, true)
 
         if fpdProtectionLoop then fpdProtectionLoop:Disconnect() end
-        fpdProtectionLoop = game:GetService("RunService").Heartbeat:Connect(function()
+        fpdProtectionLoop = RunService.Heartbeat:Connect(function()
             if workspace.FallenPartsDestroyHeight == workspace.FallenPartsDestroyHeight then
                 workspace.FallenPartsDestroyHeight = 0/0
             end
         end)
 
         toggleBtnMode.Text = "FPD"
-        toggleBtnMode.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        toggleBtnMode.BackgroundColor3 = COLOR_ON
         lockInterface(true)
 
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "FPD Protection",
-            Text = "ENABLED (Interface locked)",
-            Duration = 2
-        })
+        notify("FPD Protection", "ENABLED (Interface locked)")
     else
         if fpdProtectionLoop then
             fpdProtectionLoop:Disconnect()
@@ -2832,14 +2411,10 @@ local function toggleFPDProtection()
         end
 
         toggleBtnMode.Text = tostring(flingMode)
-        toggleBtnMode.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        toggleBtnMode.BackgroundColor3 = COLOR_OFF
         lockInterface(false)
 
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "FPD Protection",
-            Text = "DISABLED (Interface unlocked)",
-            Duration = 2
-        })
+        notify("FPD Protection", "DISABLED (Interface unlocked)")
     end
 end
 
@@ -2865,8 +2440,7 @@ inputBox.FocusLost:Connect(function(enterPressed)
     end
 end)
 
--- Q5: обёртки toggleFlingMode/toggleFling оставлены как есть (мертвы, не мешают).
--- Кнопки уже привязаны к оригинальным функциям выше.
+-- Q5: обёртки оставлены как в оригинале — кнопки уже подключены к оригиналам выше.
 
 local camera = workspace.CurrentCamera
 
@@ -2886,19 +2460,9 @@ camera.DescendantAdded:Connect(function(descendant)
     end
 end)
 
-local speedLabel = Instance.new("TextLabel")
-speedLabel.Size = UDim2.new(1, 0, 0, 20)
-speedLabel.Position = UDim2.new(0, 0, 0, 300)
-speedLabel.BackgroundTransparency = 1
-speedLabel.Text = "Speed: 0 studs/s"
-speedLabel.TextColor3 = Color3.new(1, 1, 1)
-speedLabel.Font = Enum.Font.Gotham
-speedLabel.TextSize = 14
-speedLabel.Parent = frame
-
-statusLabel.Size = UDim2.new(1, 0, 0, 20)
-statusLabel.Position = UDim2.new(0, 0, 0, 280)
-
+----------------------------------------------------------------------
+-- Индикатор скорости
+----------------------------------------------------------------------
 local function updateSpeed()
     while true do
         task.wait()
@@ -2908,14 +2472,14 @@ local function updateSpeed()
             local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
             if humanoidRootPart then
                 local speed = math.floor(humanoidRootPart.Velocity.Magnitude)
-                speedLabel.Text = "Speed: "..tostring(speed).." studs/s"
+                speedLabel.Text = "Speed: " .. tostring(speed) .. " studs/s"
 
                 if speed > 1e38 then
                     speedLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
                 elseif speed > 100000 then
                     speedLabel.TextColor3 = Color3.fromRGB(255, 165, 0)
                 else
-                    speedLabel.TextColor3 = Color3.new(1, 1, 1)
+                    speedLabel.TextColor3 = WHITE
                 end
             else
                 speedLabel.Text = "Speed: N/A"
@@ -2928,27 +2492,47 @@ end
 
 coroutine.wrap(updateSpeed)()
 
+----------------------------------------------------------------------
+-- Стартовое уведомление и свёрнутое окно
+----------------------------------------------------------------------
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
-local thumbType = Enum.ThumbnailType.HeadShot
-local thumbSize = Enum.ThumbnailSize.Size420x420
-local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbSize)
+local content, isReady = Players:GetUserThumbnailAsync(
+    userId,
+    Enum.ThumbnailType.HeadShot,
+    Enum.ThumbnailSize.Size420x420
+)
 
-game:GetService("StarterGui"):SetCore("SendNotification", {
+StarterGui:SetCore("SendNotification", {
     Title = "Fling GUI",
-    Text = "version V40.1",
+    Text = "version V45.0",
     Icon = content,
-    Duration = 7
+    Duration = 7,
 })
 
 toggleMinimize()
 
--- Q6: Anti Tornado и Anti Flyer перенесены из конца скрипта сюда,
--- чтобы не зависеть от сетевых запросов выше.
+----------------------------------------------------------------------
+-- СТРАНИЦА 4: Anti Tornado (Q6: перенесено из конца скрипта)
+----------------------------------------------------------------------
+local MOVER_CLASSES = {
+    "BodyVelocity", "BodyGyro", "BodyPosition", "BodyAngularVelocity",
+    "VectorForce", "LineForce", "Torque", "RocketPropulsion",
+    "AlignPosition", "AlignOrientation",
+}
+
+local function isMover(instance)
+    for _, className in ipairs(MOVER_CLASSES) do
+        if instance:IsA(className) then
+            return true
+        end
+    end
+    return false
+end
 
 local antiTornadoEnabled = false
 local antiTornadoConnection = nil
 
-phase4Button3.MouseButton1Click:Connect(function()
+antiTornadoBtn.MouseButton1Click:Connect(function()
     antiTornadoEnabled = not antiTornadoEnabled
 
     if antiTornadoEnabled then
@@ -2958,18 +2542,17 @@ phase4Button3.MouseButton1Click:Connect(function()
                 if not character then return end
 
                 for _, child in ipairs(character:GetDescendants()) do
-                    if child:IsA("BodyVelocity") or child:IsA("BodyGyro") or child:IsA("BodyPosition") or child:IsA("BodyAngularVelocity") or child:IsA("VectorForce") or child:IsA("LineForce") or child:IsA("Torque") or child:IsA("RocketPropulsion") or child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+                    if isMover(child) then
                         child:Destroy()
                     end
                 end
 
                 local rootPart = character:FindFirstChild("HumanoidRootPart")
                 if rootPart then
-                    local parts = workspace:GetPartBoundsInRadius(rootPart.Position, 30)
-                    for _, part in ipairs(parts) do
+                    for _, part in ipairs(workspace:GetPartBoundsInRadius(rootPart.Position, 30)) do
                         if part:IsA("BasePart") and not part:IsDescendantOf(character) then
                             for _, child in ipairs(part:GetChildren()) do
-                                if child:IsA("BodyVelocity") or child:IsA("BodyGyro") or child:IsA("BodyPosition") or child:IsA("BodyAngularVelocity") or child:IsA("VectorForce") or child:IsA("LineForce") or child:IsA("Torque") or child:IsA("RocketPropulsion") or child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+                                if isMover(child) then
                                     child:Destroy()
                                 end
                             end
@@ -2979,21 +2562,20 @@ phase4Button3.MouseButton1Click:Connect(function()
             end)
         end)
 
-        phase4Button3.Text = "Anti Tornado: ON"
-        phase4Button3.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
+        setToggle(antiTornadoBtn, "Anti Tornado", true)
     else
         if antiTornadoConnection then
             antiTornadoConnection:Disconnect()
             antiTornadoConnection = nil
         end
 
-        phase4Button3.Text = "Anti Tornado: OFF"
-        phase4Button3.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
+        setToggle(antiTornadoBtn, "Anti Tornado", false)
     end
 end)
 
+----------------------------------------------------------------------
+-- СТРАНИЦА 4: Magnitude Anti-Flyer (Q6: перенесено из конца скрипта)
+----------------------------------------------------------------------
 local antiFlyerEnabled = false
 local antiFlyerConnection = nil
 local antiFlyerMaxRayDistance = 20
@@ -3008,7 +2590,7 @@ local function antiFlyerStick()
     if humanoid.Health <= 0 then return end
 
     local origin = rootPart.Position
-    local ignoreList = {character}
+    local ignoreList = { character }
     local surfacePos = nil
 
     local downRay = Ray.new(origin, Vector3.new(0, -1, 0) * antiFlyerMaxRayDistance)
@@ -3031,7 +2613,7 @@ local function antiFlyerStick()
     rootPart.CFrame = CFrame.new(Vector3.new(currentPos.X, targetY, currentPos.Z)) * (rootPart.CFrame - rootPart.Position)
 end
 
-phase4Button5.MouseButton1Click:Connect(function()
+antiFlyerBtn.MouseButton1Click:Connect(function()
     antiFlyerEnabled = not antiFlyerEnabled
 
     if antiFlyerEnabled then
@@ -3042,15 +2624,13 @@ phase4Button5.MouseButton1Click:Connect(function()
             end
         end)
 
-        phase4Button5.Text = "Magnitude Anti-Flyer: ON"
-        phase4Button5.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
+        setToggle(antiFlyerBtn, "Magnitude Anti-Flyer", true)
     else
         if antiFlyerConnection then
             antiFlyerConnection:Disconnect()
             antiFlyerConnection = nil
         end
 
-        phase4Button5.Text = "Magnitude Anti-Flyer: OFF"
-        phase4Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        setToggle(antiFlyerBtn, "Magnitude Anti-Flyer", false)
     end
 end)
