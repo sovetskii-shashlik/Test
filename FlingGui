@@ -1,5 +1,5 @@
---// Fling Gui V40.1
---// by prespeshnikShashlika
+--// Fling Gui V40.0
+  --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
 workspace.FallenPartsDestroyHeight = 0/0
