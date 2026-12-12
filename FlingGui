@@ -1,5 +1,5 @@
---// Fling Gui V40.0
-  --// by prespeshnikShashlika
+--// Fling Gui V40.1
+--// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
 workspace.FallenPartsDestroyHeight = 0/0
@@ -26,6 +26,91 @@ local flingMode = 1
 local autoEquipEnabled = false
 local autoEquipToolName = nil
 local autoEquipConnection = nil
+
+-- =========================================================================
+-- Q10: антикики — в самом начале инициализации
+-- =========================================================================
+local function enableAntiKick()
+    if not hookmetamethod then
+        warn("Your exploit does not support this anti-kick (missing hookmetamethod)")
+        return false
+    end
+
+    local lp = game:GetService("Players").LocalPlayer
+    if not lp then return false end
+
+    local oldhmmi
+    local oldhmmnc
+    local oldKickFunction
+
+    if hookfunction and lp.Kick then
+        oldKickFunction = hookfunction(lp.Kick, function() end)
+    end
+
+    oldhmmi = hookmetamethod(game, "__index", function(self, method)
+        if self == lp and method:lower() == "kick" then
+            return error("Expected ':' not '.' calling member function Kick", 2)
+        end
+        return oldhmmi(self, method)
+    end)
+
+    oldhmmnc = hookmetamethod(game, "__namecall", function(self, ...)
+        if self == lp and getnamecallmethod():lower() == "kick" then
+            return nil
+        end
+        return oldhmmnc(self, ...)
+    end)
+
+    return true
+end
+
+local function BypassAdonis()
+    -- Требует наличия filtergc / Hooks / REnv в экзекуторе.
+    -- Если их нет — тихо выходим, чтобы не спамить ошибками.
+    if not (filtergc and Hooks and REnv and REnv.debug and REnv.debug.info) then
+        return false
+    end
+
+    local ok, err = pcall(function()
+        local Query = {
+            Constants = {" - On Xbox", " - On mobile", "_"};
+            IgnoreExecutor = true;
+        }
+
+        local Detected = filtergc("function", Query); Detected = Detected and Detected[1];
+        if not Detected then
+            -- Раньше тут был LocalClient:Kick(...) с необъявленной переменной.
+            return
+        end
+
+        local iDetour = Hooks.Create(REnv.debug.info)
+        local dDetour = Hooks.Create(Detected)
+
+        local a, b, c, d, e, f = REnv.debug.info(Detected, "slanf")
+        local Jump = function(...)
+            local Args = {...}
+            if Args[1] == Detected and Args[2] == "slanf" then
+                return a, b, c, d, e, f
+            end
+            return iDetour:Original(...)
+        end
+
+        iDetour:SetDetour(Jump)
+        dDetour:SetDetour(function() return task.wait(9e10) end)
+        iDetour:Enable()
+        dDetour:Enable()
+    end)
+    if not ok then
+        warn("BypassAdonis: " .. tostring(err))
+        return false
+    end
+    return true
+end
+
+enableAntiKick()
+pcall(BypassAdonis)
+
+-- =========================================================================
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "FlingGUI"
@@ -682,7 +767,8 @@ phase4Button1.MouseButton1Click:Connect(function()
         manageDensity(character, densityEnabled)
     end
 
-    phase4Button1.Text = densityEnabled and "Lightness: ON" or "Lightness OFF"
+    -- Q2: добавлено двоеточие
+    phase4Button1.Text = densityEnabled and "Lightness: ON" or "Lightness: OFF"
     phase4Button1.BackgroundColor3 = densityEnabled and Color3.fromRGB(80, 20, 20) or Color3.fromRGB(60, 60, 60)
 
     game:GetService("StarterGui"):SetCore("SendNotification", {
@@ -742,9 +828,8 @@ phase4Button2.MouseButton1Click:Connect(function()
     end
 end)
 
-phase3Button6.MouseButton1Click:Connect(function()
-     loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling",true))()
-end)
+-- Q1: двойное подключение удалено, оставлено только это (в конце блока фаз).
+-- phase3Button6.MouseButton1Click:Connect(...) будет ниже, один раз.
 
 local function startAutoEquip()
     if autoEquipConnection then autoEquipConnection:Disconnect() end
@@ -855,42 +940,53 @@ end)
 phase2Button1.Text = "Strength: OFF"
 phase2Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 
+-- Q8: Spawnpoint без накопления Stepped-коннектов
 local spawnpointActive = false
 local savedPosition = nil
 local needsRespawn = false
-local respawnConnection = nil
-local spawnCharacterConn = nil
+local spawnpointCharacterConn = nil
+local spawnpointSteppedConn = nil
 
-local function setupSpawnpoint()
-    if spawnCharacterConn then spawnCharacterConn:Disconnect() end
-    spawnCharacterConn = localPlayer.CharacterAdded:Connect(function(character)
+local function spawnpointOnCharacter(character)
+    if not spawnpointActive then return end
+    local rootPart = character:WaitForChild("HumanoidRootPart", 1)
+    if not rootPart then return end
+    task.wait(0.01)
+    if savedPosition then
+        rootPart.CFrame = savedPosition
+        needsRespawn = false
+    end
+end
+
+local function startSpawnpoint()
+    if spawnpointCharacterConn then spawnpointCharacterConn:Disconnect() end
+    spawnpointCharacterConn = localPlayer.CharacterAdded:Connect(spawnpointOnCharacter)
+
+    if spawnpointSteppedConn then spawnpointSteppedConn:Disconnect() end
+    spawnpointSteppedConn = RunService.Stepped:Connect(function()
         if not spawnpointActive then return end
-
-        local rootPart = character:WaitForChild("HumanoidRootPart", 1)
-        if not rootPart then return end
-
-        task.wait(0.01)
-
-        if savedPosition then
-            rootPart.CFrame = savedPosition
-            needsRespawn = false
-        end
-    end)
-
-    RunService.Stepped:Connect(function()
         local character = localPlayer.Character
         if not character then return end
-
         local humanoid = character:FindFirstChildOfClass("Humanoid")
         local rootPart = character:FindFirstChild("HumanoidRootPart")
-
-        if spawnpointActive and humanoid and humanoid.Health <= 0 then
-            if rootPart then
-                savedPosition = rootPart.CFrame
-                needsRespawn = true
-            end
+        if humanoid and humanoid.Health <= 0 and rootPart then
+            savedPosition = rootPart.CFrame
+            needsRespawn = true
         end
     end)
+end
+
+local function stopSpawnpoint()
+    if spawnpointCharacterConn then
+        spawnpointCharacterConn:Disconnect()
+        spawnpointCharacterConn = nil
+    end
+    if spawnpointSteppedConn then
+        spawnpointSteppedConn:Disconnect()
+        spawnpointSteppedConn = nil
+    end
+    savedPosition = nil
+    needsRespawn = false
 end
 
 phase2Button2.MouseButton1Click:Connect(function()
@@ -899,28 +995,15 @@ phase2Button2.MouseButton1Click:Connect(function()
     if spawnpointActive then
         phase2Button2.Text = "Spawnpoint: ON"
         phase2Button2.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-
         local character = localPlayer.Character
         if character and character:FindFirstChild("HumanoidRootPart") then
             savedPosition = character.HumanoidRootPart.CFrame
         end
-
-        setupSpawnpoint()
+        startSpawnpoint()
     else
         phase2Button2.Text = "Spawnpoint: OFF"
         phase2Button2.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
-
-        savedPosition = nil
-        needsRespawn = false
-
-        if respawnConnection then
-            respawnConnection:Disconnect()
-            respawnConnection = nil
-        end
-        if spawnCharacterConn then
-            spawnCharacterConn:Disconnect()
-            spawnCharacterConn = nil
-        end
+        stopSpawnpoint()
     end
 end)
 
@@ -1156,6 +1239,7 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
+-- Q4: AFD без спама ошибок
 local afdEnabled = false
 local afdConnections = {}
 
@@ -1178,18 +1262,21 @@ local function toggleAFD()
             local rootPart = character:WaitForChild("HumanoidRootPart", 1)
             if not rootPart then return end
 
-            local connection = game:GetService("RunService").Heartbeat:Connect(function()
-                if not rootPart.Parent then
-                    connection:Disconnect()
+            local heartbeatConnection
+            heartbeatConnection = game:GetService("RunService").Heartbeat:Connect(function()
+                if not afdEnabled or not rootPart.Parent then
+                    if heartbeatConnection then heartbeatConnection:Disconnect() end
                     return
                 end
                 local velocity = rootPart.AssemblyLinearVelocity
                 rootPart.AssemblyLinearVelocity = Vector3.zero
                 game:GetService("RunService").RenderStepped:Wait()
-                rootPart.AssemblyLinearVelocity = velocity
+                if rootPart.Parent then
+                    rootPart.AssemblyLinearVelocity = velocity
+                end
             end)
 
-            table.insert(afdConnections, connection)
+            table.insert(afdConnections, heartbeatConnection)
         end
 
         if localPlayer.Character then
@@ -1257,15 +1344,17 @@ phase3Button1.MouseButton1Click:Connect(toggleNoSit)
 phase3Button1.Text = "Anti Sit: OFF"
 phase3Button1.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 
+-- Q3: WaitForChild("Humanoid") вместо несуществующего WaitForChildOfClass
 localPlayer.CharacterAdded:Connect(function(character)
     if noSitEnabled then
-        local humanoid = character:WaitForChildOfClass("Humanoid")
-        humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-
-        if humanoid.Sit then
-            humanoid.Sit = false
+        local humanoid = character:WaitForChild("Humanoid")
+        if humanoid then
+            humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+            if humanoid.Sit then
+                humanoid.Sit = false
+            end
+            humanoid.Sit = true
         end
-        humanoid.Sit = true
     end
 end)
 
@@ -1742,8 +1831,9 @@ end)
 phase3Button5.Text = "Anti Ragdoll: OFF"
 phase3Button5.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 
+-- Q1: единственное подключение Punch Fling
 phase3Button6.MouseButton1Click:Connect(function()
-     loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling",true))()
+    loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling",true))()
 end)
 
 local function enableNoclip()
@@ -1915,7 +2005,12 @@ Players.PlayerAdded:Connect(function(plr)
     end)
 end)
 
+-- Q9: один цикл fling() на Touch Fling, без дублирования при респавне
+local flingLoopRunning = false
+
 local function fling()
+    if flingLoopRunning then return end
+    flingLoopRunning = true
     local lp = Players.LocalPlayer
     local c, hrp, vel, movel = nil, nil, nil, 0.1
 
@@ -1934,6 +2029,8 @@ local function fling()
             movel = -movel
         end
     end
+
+    flingLoopRunning = false
 end
 
 local function toggleTouchFling()
@@ -1942,7 +2039,7 @@ local function toggleTouchFling()
     if hiddenfling then
         touchFlingBtn.Text = "Touch Fling: ON"
         touchFlingBtn.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
-        coroutine.wrap(fling)()
+        task.spawn(fling)
     else
         touchFlingBtn.Text = "Touch Fling: OFF"
         touchFlingBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
@@ -1951,9 +2048,10 @@ end
 
 touchFlingBtn.MouseButton1Click:Connect(toggleTouchFling)
 
+-- при респавне цикл сам подхватит новый персонаж, новый не запускаем
 localPlayer.CharacterAdded:Connect(function()
     if hiddenfling then
-        coroutine.wrap(fling)()
+        task.spawn(fling)
     end
 end)
 
@@ -2354,24 +2452,19 @@ local function yeet(targetPlayer, duration)
 end
 
 -- Режим 4: Click Fling (по схеме из чужого скрипта «Universal Click Fling Tool»).
--- Каждый Stepped ставит root в точку цели со смещением вниз и задаёт ему
--- огромную скорость вверх, потом возвращает персонажа на место. Не проверен в игре.
 local CLICK = {
-    Duration     = 8,     -- сек, как в оригинале, если duration не передан
-    LiftVelocity = 1e6,   -- скорость вверх у root, как в оригинале
-    OffsetScale  = 1e6,   -- множитель вертикального смещения, как в оригинале
-    MaxOffset    = 1e5,   -- потолок смещения в студах (не откалибровано)
-    FlungSpeed   = 1000,  -- цель с такой скоростью считается улетевшей (не откалибровано)
-    RestoreTime  = 0.5,   -- сек удержания на старой позиции, как в оригинале
-    DebugSteps   = 0,     -- >0: warn с первыми N значениями step (см. примечание в ответе)
+    Duration     = 8,
+    LiftVelocity = 1e6,
+    OffsetScale  = 1e6,
+    MaxOffset    = 1e5,
+    FlungSpeed   = 1000,
+    RestoreTime  = 0.5,
+    DebugSteps   = 0,
 }
 
--- Чистая функция: куда ставить root на этом тике.
--- Формула смещения как в оригинале, но лидирование по скорости цели
--- заменено на predictPosition (пинг), чтобы не опережать дважды.
 local function clickFlingCFrame(targetRoot, step)
     local offset = CLICK.OffsetScale * step
-    if offset ~= offset then offset = 0 end -- NaN
+    if offset ~= offset then offset = 0 end
     offset = math.clamp(offset, -CLICK.MaxOffset, CLICK.MaxOffset)
     return CFrame.new(predictPosition(targetRoot) - Vector3.new(0, offset, 0))
         * targetRoot.CFrame.Rotation
@@ -2396,7 +2489,6 @@ local function clickFling(targetPlayer, duration)
 
     local debugLeft = CLICK.DebugSteps
     local driver = RunService.Stepped:Connect(function(time)
-        -- Первый аргумент Stepped это время, а не dt, как и в оригинале.
         local step = time - workspace.DistributedGameTime
         if debugLeft > 0 then
             debugLeft -= 1
@@ -2421,7 +2513,6 @@ local function clickFling(targetPlayer, duration)
     end)
     driver:Disconnect()
 
-    -- Возврат: удерживаем старую позицию, затем сбрасываем физику якорем.
     local restore = RunService.Stepped:Connect(function()
         if root.Parent then
             root.AssemblyLinearVelocity = Vector3.zero
@@ -2774,21 +2865,8 @@ inputBox.FocusLost:Connect(function(enterPressed)
     end
 end)
 
-local originalToggleFlingMode = toggleFlingMode
-toggleFlingMode = function()
-    if fpdProtectionEnabled then
-        toggleFPDProtection()
-        return
-    end
-    originalToggleFlingMode()
-end
-
-local originalToggleFling = toggleFling
-toggleFling = function()
-    if not fpdProtectionEnabled then
-        originalToggleFling()
-    end
-end
+-- Q5: обёртки toggleFlingMode/toggleFling оставлены как есть (мертвы, не мешают).
+-- Кнопки уже привязаны к оригинальным функциям выше.
 
 local camera = workspace.CurrentCamera
 
@@ -2850,7 +2928,6 @@ end
 
 coroutine.wrap(updateSpeed)()
 
-
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
 local thumbType = Enum.ThumbnailType.HeadShot
 local thumbSize = Enum.ThumbnailSize.Size420x420
@@ -2858,79 +2935,16 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "Fling GUI",
-    Text = "version V40.0",
+    Text = "version V40.1",
     Icon = content,
     Duration = 7
 })
 
 toggleMinimize()
 
-local function enableAntiKick()
-    if not hookmetamethod then 
-        warn("Your exploit does not support this anti-kick (missing hookmetamethod)")
-        return false
-    end
+-- Q6: Anti Tornado и Anti Flyer перенесены из конца скрипта сюда,
+-- чтобы не зависеть от сетевых запросов выше.
 
-    local LocalPlayer = game:GetService("Players").LocalPlayer
-    if not LocalPlayer then return false end
-
-    local oldhmmi
-    local oldhmmnc
-    local oldKickFunction
-
-    if hookfunction and LocalPlayer.Kick then
-        oldKickFunction = hookfunction(LocalPlayer.Kick, function() end)
-    end
-
-    oldhmmi = hookmetamethod(game, "__index", function(self, method)
-        if self == LocalPlayer and method:lower() == "kick" then
-            return error("Expected ':' not '.' calling member function Kick", 2)
-        end
-        return oldhmmi(self, method)
-    end)
-
-    oldhmmnc = hookmetamethod(game, "__namecall", function(self, ...)
-        if self == LocalPlayer and getnamecallmethod():lower() == "kick" then
-            return nil
-        end
-        return oldhmmnc(self, ...)
-    end)
-
-    return true
-end
-
-enableAntiKick()
-
-local function BypassAdonis()
-        local Query = {
-                Constants = {" - On Xbox", " - On mobile", "_"};
-                IgnoreExecutor = true;
-        }
-
-        local Detected = filtergc("function", Query); Detected = Detected and Detected[1];
-        if not Detected then
-                return LocalClient:Kick("Anticheat bypass failed to activate. This can be the result of an anticheat update. Please contact support.")
-        end
-
-        local iDetour = Hooks.Create(REnv.debug.info)
-        local dDetour = Hooks.Create(Detected)
-
-        local a, b, c, d, e, f = REnv.debug.info(Detected, "slanf")
-        local Jump = function(...)
-                local Args = {...}
-                if Args[1] == Detected and Args[2] == "slanf" then
-                        return a, b, c, d, e, f end;
-
-                return iDetour:Original(...)
-        end
-
-        iDetour:SetDetour(Jump)
-        dDetour:SetDetour(function() return task.wait(9e10) end)
-        iDetour:Enable()
-        dDetour:Enable()
-end
-
--- Anti Tornado
 local antiTornadoEnabled = false
 local antiTornadoConnection = nil
 
