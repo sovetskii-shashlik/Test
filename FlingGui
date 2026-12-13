@@ -1,17 +1,11 @@
 --// Fling Gui V45.0 (refactored)
 --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
---
--- РЕФАКТОРИНГ + ФИКСЫ: Q1, Q2, Q3, Q4, Q6, Q8, Q9, Q10 исправлены.
--- Q5 и Q7 намеренно оставлены как в оригинале (см. комментарии в местах).
 
 workspace.FallenPartsDestroyHeight = 0/0
 
 game:GetService("CoreGui").RobloxGui["CoreScripts/NetworkPause"]:Destroy()
 
-----------------------------------------------------------------------
--- СЕРВИСЫ
-----------------------------------------------------------------------
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
@@ -22,9 +16,6 @@ local TweenService = game:GetService("TweenService")
 
 local localPlayer = Players.LocalPlayer
 
-----------------------------------------------------------------------
--- Q10: антикики — в самом начале инициализации
-----------------------------------------------------------------------
 local function enableAntiKick()
     if not hookmetamethod then
         warn("Your exploit does not support this anti-kick (missing hookmetamethod)")
@@ -59,8 +50,6 @@ local function enableAntiKick()
     return true
 end
 
--- Q10: обёрнуто в pcall + проверку наличия необходимых функций экзекутора.
--- Раньше вызывалось в конце и падало на необъявленном LocalClient.
 local function BypassAdonis()
     if not (filtergc and Hooks and REnv and REnv.debug and REnv.debug.info) then
         return false
@@ -105,15 +94,12 @@ end
 enableAntiKick()
 pcall(BypassAdonis)
 
-----------------------------------------------------------------------
--- КОНСТАНТЫ И ОБЩЕЕ СОСТОЯНИЕ
-----------------------------------------------------------------------
 local COLOR_OFF = Color3.fromRGB(60, 60, 60)
 local COLOR_ON = Color3.fromRGB(80, 20, 20)
 local WHITE = Color3.new(1, 1, 1)
 
 local flingActive = false
-local hiddenfling = false -- Touch Fling
+local hiddenfling = false
 local AntiFlingEnabled = false
 local AntiKillPartsEnabled = false
 local isNoclipEnabled = false
@@ -121,15 +107,12 @@ local flingMode = 1
 local currentInput = ""
 local processedPlayers = {}
 
-local SteppedConnection = nil -- noclip
+local SteppedConnection = nil
 
 local autoEquipEnabled = false
 local autoEquipToolName = nil
 local autoEquipConnection = nil
 
-----------------------------------------------------------------------
--- ХЕЛПЕРЫ
-----------------------------------------------------------------------
 local function notify(title, text, duration)
     StarterGui:SetCore("SendNotification", {
         Title = title,
@@ -138,7 +121,6 @@ local function notify(title, text, duration)
     })
 end
 
--- Кнопка-переключатель: "<label>: ON/OFF" + цвет. offText переопределяет текст "выключено".
 local function setToggle(button, label, on, offText)
     button.Text = on and (label .. ": ON") or (offText or (label .. ": OFF"))
     button.BackgroundColor3 = on and COLOR_ON or COLOR_OFF
@@ -151,9 +133,6 @@ local function addCorner(parent, radius)
     return corner
 end
 
-----------------------------------------------------------------------
--- ИНТЕРФЕЙС: окно
-----------------------------------------------------------------------
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "FlingGUI"
 screenGui.Parent = CoreGui
@@ -187,9 +166,6 @@ end
 local minimizeBtn = createHeaderButton("-", UDim2.new(1, -25, 0, 5))
 local pageBtn = createHeaderButton("1", UDim2.new(0, 5, 0, 5))
 
-----------------------------------------------------------------------
--- ИНТЕРФЕЙС: заголовок с анимированным градиентом
-----------------------------------------------------------------------
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.Position = UDim2.new(0, 0, 0, 5)
@@ -234,9 +210,6 @@ end
 
 task.spawn(animateTextGradient)
 
-----------------------------------------------------------------------
--- ИНТЕРФЕЙС: рамка-обводка, следует за окном
-----------------------------------------------------------------------
 local borderFrame = Instance.new("Frame")
 borderFrame.Size = frame.Size
 borderFrame.Position = frame.Position
@@ -254,7 +227,6 @@ borderStroke.LineJoinMode = Enum.LineJoinMode.Round
 borderStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 borderStroke.Parent = borderFrame
 
--- Окно не выпускается за экран
 frame:GetPropertyChangedSignal("Position"):Connect(function()
     borderFrame.Position = frame.Position
     local screenSize = workspace.CurrentCamera.ViewportSize
@@ -286,10 +258,6 @@ frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
     borderCorner.CornerRadius = frameCorner.CornerRadius
 end)
 
-----------------------------------------------------------------------
--- ИНТЕРФЕЙС: кнопки и поля
-----------------------------------------------------------------------
--- Невидимая кнопка: разворачивает свёрнутое окно
 local invisibleExpandBtn = Instance.new("TextButton")
 invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
 invisibleExpandBtn.Position = UDim2.new(0, 0, 0, 0)
@@ -299,7 +267,6 @@ invisibleExpandBtn.TextTransparency = 1
 invisibleExpandBtn.Visible = false
 invisibleExpandBtn.Parent = frame
 
--- Стандартная кнопка окна. y — вертикальная позиция, visible — видна ли сразу.
 local function createButton(text, y, visible)
     local button = Instance.new("TextButton")
     button.Size = UDim2.new(0.9, 0, 0, 30)
@@ -315,7 +282,6 @@ local function createButton(text, y, visible)
     return button
 end
 
--- Страницы 2-4: столбец кнопок, шаг 40 по вертикали, стартуют скрытыми
 local function createPage(labels)
     local buttons = {}
     for i, text in ipairs(labels) do
@@ -324,7 +290,6 @@ local function createPage(labels)
     return buttons
 end
 
--- Страница 1
 local inputBox = Instance.new("TextBox")
 inputBox.Size = UDim2.new(0.9, 0, 0, 30)
 inputBox.Position = UDim2.new(0.05, 0, 0, 40)
@@ -370,7 +335,6 @@ local antiFlingBtn = createButton("Anti Fling: OFF", 160, true)
 local antiKillBtn = createButton("Anti Kill Parts: OFF", 200, true)
 local noclipBtn = createButton("Noclip: OFF", 240, true)
 
--- Страница 2
 local strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn =
     table.unpack(createPage({
         "Strength: OFF",
@@ -381,7 +345,6 @@ local strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositio
         "NDS Anti Fall Damage: OFF",
     }))
 
--- Страница 3
 local antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn =
     table.unpack(createPage({
         "Anti Sit: OFF",
@@ -392,7 +355,6 @@ local antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFl
         "Punch Fling",
     }))
 
--- Страница 4
 local lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn =
     table.unpack(createPage({
         "Lightness: OFF",
@@ -422,9 +384,6 @@ speedLabel.Font = Enum.Font.Gotham
 speedLabel.TextSize = 14
 speedLabel.Parent = frame
 
-----------------------------------------------------------------------
--- СТРАНИЦЫ И СВОРАЧИВАНИЕ
-----------------------------------------------------------------------
 local pages = {
     { inputBox, flingRow, touchFlingBtn, antiFlingBtn, antiKillBtn, noclipBtn },
     { strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
@@ -451,7 +410,6 @@ local isMinimized = false
 local originalSize = frame.Size
 local originalTitle = title.Text
 
--- Плавное изменение размера окна до target
 local function animateFrameSize(target)
     local start = frame.Size
     for i = 0, 1, 0.075 do
@@ -513,9 +471,6 @@ invisibleExpandBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 4: Lightness / Strength (одна логика, разная плотность)
-----------------------------------------------------------------------
 local function createDensityOverride(density, needsFix)
     local override = { enabled = false }
     local connections = {}
@@ -572,7 +527,6 @@ lightnessBtn.MouseButton1Click:Connect(function()
         lightness.apply(character, lightness.enabled)
     end
 
-    -- Q2: двоеточие теперь всегда, offText больше не нужен
     setToggle(lightnessBtn, "Lightness", lightness.enabled)
     notify("Density", lightness.enabled and "Enabled (Density: 0.001)" or "Disabled (Default Density restored)")
 end)
@@ -589,9 +543,6 @@ strengthBtn.MouseButton1Click:Connect(function()
     notify("Character Strength", strength.enabled and "Enabled (Density: 100)" or "Disabled (Default Density restored)")
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 4: Big Gravity
-----------------------------------------------------------------------
 local BIG_GRAVITY = 1000000000000
 local gravityEnabled = false
 local gravityConnection = nil
@@ -631,16 +582,10 @@ bigGravityBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: Punch Fling  (Q1: одно подключение)
-----------------------------------------------------------------------
 punchFlingBtn.MouseButton1Click:Connect(function()
     loadstring(game:HttpGet("https://github.com/sovetskii-shashlik/Test/raw/main/PunchFling", true))()
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 4: Auto Equip
-----------------------------------------------------------------------
 local function startAutoEquip()
     if autoEquipConnection then autoEquipConnection:Disconnect() end
 
@@ -687,9 +632,6 @@ autoEquipBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 2: Spawnpoint (Q8: без накопления Stepped-коннектов)
-----------------------------------------------------------------------
 local spawnpointActive = false
 local savedPosition = nil
 local needsRespawn = false
@@ -762,9 +704,6 @@ spawnpointBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 2: Anti Slap
-----------------------------------------------------------------------
 local antiSlapEnabled = false
 local SLAP_FORCE_LIMIT = Vector3.new(8999999488, 8999999488, 8999999488)
 
@@ -818,9 +757,6 @@ end)
 
 localPlayer.CharacterAdded:Connect(watchCharacterForSlaps)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 2: Xeno AntiFling
-----------------------------------------------------------------------
 local XenoAntiFlingEnabled = false
 local XenoAntiFlingConnection = nil
 
@@ -862,9 +798,6 @@ xenoAntiFlingBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 2: Infinite Position
-----------------------------------------------------------------------
 local infinitePositionEnabled = false
 local savedInfinitePosition = nil
 local infinitePositionConnection = nil
@@ -951,7 +884,6 @@ infinitePositionBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- Когда флинг выключился, сразу вернуть позицию
 local lastFlingState = false
 RunService.Heartbeat:Connect(function()
     if lastFlingState ~= flingActive then
@@ -963,9 +895,6 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 2: NDS Anti Fall Damage (Q4: без спама ошибок)
-----------------------------------------------------------------------
 local afdEnabled = false
 local afdConnections = {}
 
@@ -1015,9 +944,6 @@ ndsAntiFallBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: Anti Sit (Q3: WaitForChild вместо несуществующего метода)
-----------------------------------------------------------------------
 local noSitEnabled = false
 
 antiSitBtn.MouseButton1Click:Connect(function()
@@ -1057,9 +983,6 @@ localPlayer.CharacterAdded:Connect(function(character)
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: Anti Conveyor
-----------------------------------------------------------------------
 local antiConveyorEnabled = false
 local antiConveyorConnection = nil
 local conveyorBlacklist = {}
@@ -1131,9 +1054,6 @@ localPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: FreeCam (с экранным джойстиком)
-----------------------------------------------------------------------
 local freeCamEnabled = false
 local movePart = nil
 local currentPos = Vector3.new()
@@ -1356,9 +1276,6 @@ UIS.WindowFocusReleased:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: Invis
-----------------------------------------------------------------------
 local invisibilityEnabled = false
 local invisibleParts = {}
 local invisibilityConnection = nil
@@ -1432,9 +1349,6 @@ invisBtn.MouseButton1Click:Connect(function()
     invisibilityCooldown = false
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 3: Anti Ragdoll
-----------------------------------------------------------------------
 local antiRagdollEnabled = false
 local antiRagdollDisconnectFunc = nil
 
@@ -1508,9 +1422,6 @@ localPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 1: Noclip
-----------------------------------------------------------------------
 local function enableNoclip()
     if SteppedConnection then return end
 
@@ -1559,9 +1470,6 @@ localPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 1: Anti Kill Parts
-----------------------------------------------------------------------
 local antiKillPartsLoop = nil
 
 local function startAntiKillPartsLoop()
@@ -1599,9 +1507,6 @@ antiKillBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 1: Anti Fling
-----------------------------------------------------------------------
 local function setCanCollideOfModelDescendants(model, bval)
     if not model then return end
 
@@ -1639,9 +1544,6 @@ end
 
 Players.PlayerAdded:Connect(watchPlayerForAntiFling)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 1: Touch Fling (Q9: один цикл на всё время)
-----------------------------------------------------------------------
 local flingLoopRunning = false
 
 local function touchFlingLoop()
@@ -1678,17 +1580,12 @@ touchFlingBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- при респавне цикл сам подхватит новый персонаж; если цикл уже живой —
--- второй не запускаем (защита от дублирования)
 localPlayer.CharacterAdded:Connect(function()
     if hiddenfling then
         task.spawn(touchFlingLoop)
     end
 end)
 
-----------------------------------------------------------------------
--- ФЛИНГ: общие помощники
-----------------------------------------------------------------------
 local function sortPlayersAlphabetically(players)
     table.sort(players, function(a, b)
         return string.lower(a.Name) < string.lower(b.Name)
@@ -1706,9 +1603,6 @@ local function chooseTargetPart(rootPart, head)
     return rootPart or head
 end
 
-----------------------------------------------------------------------
--- РЕЖИМ 1: SkidFling
-----------------------------------------------------------------------
 local function SkidFling(TargetPlayer, duration)
     local Character = localPlayer.Character
     local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
@@ -1786,7 +1680,7 @@ local function SkidFling(TargetPlayer, duration)
                 or BasePart.Velocity.Magnitude > 500
                 or BasePart.Parent ~= TargetPlayer.Character
                 or TargetPlayer.Parent ~= Players
-                or not TargetPlayer.Character == TCharacter -- Q7 (намеренно)
+                or not TargetPlayer.Character == TCharacter
                 or THumanoid.Sit
                 or tick() > Time + TimeToWait
         end
@@ -1829,9 +1723,6 @@ local function SkidFling(TargetPlayer, duration)
     end
 end
 
-----------------------------------------------------------------------
--- РЕЖИМ 2: shhhlol
-----------------------------------------------------------------------
 local function randomFlip()
     return math.random(1, 2) == 1 and math.rad(0) or math.rad(180)
 end
@@ -1886,7 +1777,7 @@ local function shhhlol(TargetPlayer)
             until comkid.Velocity.Magnitude > 1000
                 or comkid.Parent ~= TargetPlayer.Character
                 or TargetPlayer.Parent ~= Players
-                or not TargetPlayer.Character == TCharacter -- Q7 (намеренно)
+                or not TargetPlayer.Character == TCharacter
                 or Humanoid.Health <= 0
                 or tick() > Time + TimeToWait
                 or not flingActive
@@ -1942,9 +1833,6 @@ local function shhhlol(TargetPlayer)
     end
 end
 
-----------------------------------------------------------------------
--- РЕЖИМЫ 3 и 4: предсказание позиции, yeet, click fling
-----------------------------------------------------------------------
 local PREDICT = {
     PingScale   = 1.0,
     MaxLeadTime = 0.4,
@@ -2128,9 +2016,6 @@ local function runFlingMode(player, duration)
     end
 end
 
-----------------------------------------------------------------------
--- ВЫБОР ЦЕЛЕЙ
-----------------------------------------------------------------------
 local function parseSearchTerms(input)
     local terms = {}
     for term in string.gmatch(input, "([^,]+)") do
@@ -2229,9 +2114,6 @@ local function currentDuration()
     return isMassInput(currentInput) and 1.5 or nil
 end
 
-----------------------------------------------------------------------
--- ФЛИНГ: главный цикл и кнопки
-----------------------------------------------------------------------
 local function flingPlayers()
     local players = {}
     for player, _ in pairs(processedPlayers) do
@@ -2332,9 +2214,6 @@ localPlayer.CharacterAdded:Connect(function(character)
     end
 end)
 
-----------------------------------------------------------------------
--- FPD Protection (команда ";fpd" в поле ника)
-----------------------------------------------------------------------
 local fpdProtectionEnabled = false
 local fpdProtectionLoop = nil
 local oldNewIndex = nil
@@ -2440,8 +2319,6 @@ inputBox.FocusLost:Connect(function(enterPressed)
     end
 end)
 
--- Q5: обёртки оставлены как в оригинале — кнопки уже подключены к оригиналам выше.
-
 local camera = workspace.CurrentCamera
 
 local function removeBlur()
@@ -2460,9 +2337,6 @@ camera.DescendantAdded:Connect(function(descendant)
     end
 end)
 
-----------------------------------------------------------------------
--- Индикатор скорости
-----------------------------------------------------------------------
 local function updateSpeed()
     while true do
         task.wait()
@@ -2492,9 +2366,6 @@ end
 
 coroutine.wrap(updateSpeed)()
 
-----------------------------------------------------------------------
--- Стартовое уведомление и свёрнутое окно
-----------------------------------------------------------------------
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
 local content, isReady = Players:GetUserThumbnailAsync(
     userId,
@@ -2511,9 +2382,6 @@ StarterGui:SetCore("SendNotification", {
 
 toggleMinimize()
 
-----------------------------------------------------------------------
--- СТРАНИЦА 4: Anti Tornado (Q6: перенесено из конца скрипта)
-----------------------------------------------------------------------
 local MOVER_CLASSES = {
     "BodyVelocity", "BodyGyro", "BodyPosition", "BodyAngularVelocity",
     "VectorForce", "LineForce", "Torque", "RocketPropulsion",
@@ -2573,9 +2441,6 @@ antiTornadoBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-----------------------------------------------------------------------
--- СТРАНИЦА 4: Magnitude Anti-Flyer (Q6: перенесено из конца скрипта)
-----------------------------------------------------------------------
 local antiFlyerEnabled = false
 local antiFlyerConnection = nil
 local antiFlyerMaxRayDistance = 20
