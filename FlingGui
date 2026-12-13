@@ -1,4 +1,4 @@
---// Fling Gui V45.0 (refactored)
+--// Fling Gui V45.1 (refactored)
 --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
@@ -335,12 +335,12 @@ local antiFlingBtn = createButton("Anti Fling: OFF", 160, true)
 local antiKillBtn = createButton("Anti Kill Parts: OFF", 200, true)
 local noclipBtn = createButton("Noclip: OFF", 240, true)
 
-local strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn =
+local strengthBtn, spawnpointBtn, antiSlapBtn, colenAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn =
     table.unpack(createPage({
         "Strength: OFF",
         "Spawnpoint: OFF",
         "Anti Slap: OFF",
-        "Xeno AntiFling: OFF",
+        "ColEn Anti Fling: OFF",
         "Infinite Position: OFF",
         "NDS Anti Fall Damage: OFF",
     }))
@@ -386,7 +386,7 @@ speedLabel.Parent = frame
 
 local pages = {
     { inputBox, flingRow, touchFlingBtn, antiFlingBtn, antiKillBtn, noclipBtn },
-    { strengthBtn, spawnpointBtn, antiSlapBtn, xenoAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
+    { strengthBtn, spawnpointBtn, antiSlapBtn, colenAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
     { antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn },
     { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn },
 }
@@ -757,44 +757,79 @@ end)
 
 localPlayer.CharacterAdded:Connect(watchCharacterForSlaps)
 
-local XenoAntiFlingEnabled = false
-local XenoAntiFlingConnection = nil
+local colenAntiFlingEnabled = false
+local colenAntiFlingConnection = nil
+local colenBlacklist = {}
 
-local function neutralizePart(part)
-    part.CanCollide = false
-    part.Velocity = Vector3.new(0, 0, 0)
-    part.RotVelocity = Vector3.new(0, 0, 0)
-    part.CustomPhysicalProperties = PhysicalProperties.new(0, 0, 0, 0, 0)
-    part.Massless = true
+local function restoreColenVelocities()
+    for part, data in pairs(colenBlacklist) do
+        if part and part.Parent then
+            pcall(function()
+                part.AssemblyLinearVelocity = data.AssemblyLinearVelocity
+                part.AssemblyAngularVelocity = data.AssemblyAngularVelocity
+            end)
+        end
+    end
+    colenBlacklist = {}
 end
 
-xenoAntiFlingBtn.MouseButton1Click:Connect(function()
-    XenoAntiFlingEnabled = not XenoAntiFlingEnabled
-    setToggle(xenoAntiFlingBtn, "Xeno AntiFling", XenoAntiFlingEnabled)
+colenAntiFlingBtn.MouseButton1Click:Connect(function()
+    colenAntiFlingEnabled = not colenAntiFlingEnabled
 
-    if XenoAntiFlingEnabled then
-        XenoAntiFlingConnection = RunService.Stepped:Connect(function()
+    if colenAntiFlingEnabled then
+        colenAntiFlingConnection = RunService.Heartbeat:Connect(function()
             pcall(function()
-                for _, p in pairs(Players:GetPlayers()) do
-                    if p ~= localPlayer and p.Character then
-                        for _, v in pairs(p.Character:GetChildren()) do
-                            pcall(function()
-                                if v:IsA("BasePart") then
-                                    neutralizePart(v)
-                                elseif v:IsA("Accessory") then
-                                    neutralizePart(v.Handle)
+                local character = localPlayer.Character
+                if not character then return end
+
+                local rootPart = character:FindFirstChild("HumanoidRootPart")
+                if not rootPart then return end
+
+                local parts = workspace:GetPartBoundsInRadius(rootPart.Position, 10)
+
+                for _, part in pairs(parts) do
+                    if part:IsA("BasePart") and part ~= rootPart and not part:IsDescendantOf(character) then
+                        local model = part:FindFirstAncestorOfClass("Model")
+                        local isPlayer = model and Players:GetPlayerFromCharacter(model) ~= nil
+
+                        if isPlayer then
+                            if part.AssemblyLinearVelocity ~= Vector3.zero or part.AssemblyAngularVelocity ~= Vector3.zero then
+                                if not colenBlacklist[part] then
+                                    colenBlacklist[part] = {
+                                        AssemblyLinearVelocity = part.AssemblyLinearVelocity,
+                                        AssemblyAngularVelocity = part.AssemblyAngularVelocity,
+                                    }
                                 end
-                            end)
+                                part.AssemblyLinearVelocity = Vector3.zero
+                                part.AssemblyAngularVelocity = Vector3.zero
+                            end
                         end
+                    end
+                end
+
+                for part, _ in pairs(colenBlacklist) do
+                    if not part.Parent then
+                        colenBlacklist[part] = nil
                     end
                 end
             end)
         end)
+
+        setToggle(colenAntiFlingBtn, "ColEn Anti Fling", true)
     else
-        if XenoAntiFlingConnection then
-            XenoAntiFlingConnection:Disconnect()
-            XenoAntiFlingConnection = nil
+        if colenAntiFlingConnection then
+            colenAntiFlingConnection:Disconnect()
+            colenAntiFlingConnection = nil
         end
+
+        restoreColenVelocities()
+        setToggle(colenAntiFlingBtn, "ColEn Anti Fling", false)
+    end
+end)
+
+localPlayer.CharacterAdded:Connect(function()
+    if colenAntiFlingEnabled then
+        restoreColenVelocities()
     end
 end)
 
@@ -2375,7 +2410,7 @@ local content, isReady = Players:GetUserThumbnailAsync(
 
 StarterGui:SetCore("SendNotification", {
     Title = "Fling GUI",
-    Text = "version V45.0",
+    Text = "version V50.0",
     Icon = content,
     Duration = 7,
 })
