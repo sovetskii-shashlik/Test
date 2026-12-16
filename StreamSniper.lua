@@ -9,9 +9,7 @@ local StarterGui = game:GetService("StarterGui")
 
 local localPlayer = Players.LocalPlayer
 
-local Config = {
-    DefaultLanguage = "en",
-}
+local Config = { DefaultLanguage = "en" }
 
 local WARNING_STR = "_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_"
 
@@ -32,10 +30,11 @@ local Localization = {
         cookie_help_text = "1. Install Kiwi Browser (Google Play).\n2. Open roblox.com and log in.\n3. Tap the three dots next to the address bar.\n4. Tap Developers.\n5. Tap Storage Manager.\n6. Tap cookies.\n7. Find the 7th item named .ROBLOSECURITY.\n8. Copy everything after:\n" .. WARNING_STR .. "\n9. Paste into Stream Sniper.",
         close = "Close",
         teleport = "Teleport",
-        copy_job = "Copy JobID",
+        copy_job = "Copy Job",
         copy_lua = "Copy Lua",
-        copy_place_id = "Copy PlaceID",
-        copy_place_name = "Copy Place Name",
+        copy_place_id = "PlaceID",
+        copy_place_name = "Place Name",
+        copy_link = "HTTPS",
         no_result = "No result yet",
         resolving_user = "Resolving user...",
         user_not_found = "User not found",
@@ -59,7 +58,9 @@ local Localization = {
         lua_copied = "Lua copied",
         place_copied = "PlaceID copied",
         place_name_copied = "Place name copied",
+        link_copied = "HTTPS link copied",
         teleport_sent = "Teleport sent",
+        teleport_failed = "Teleport failed — HTTPS link copied",
     },
     ru = {
         title = "Stream Sniper",
@@ -77,10 +78,11 @@ local Localization = {
         cookie_help_text = "1. Установи Kiwi Browser (Google Play).\n2. Открой roblox.com и войди в аккаунт.\n3. Нажми три точки рядом со строкой ввода.\n4. Нажми Developers.\n5. Нажми Storage Manager.\n6. Нажми cookies.\n7. Найди 7-й пункт с названием .ROBLOSECURITY.\n8. Скопируй всё после:\n" .. WARNING_STR .. "\n9. Вставь в Stream Sniper.",
         close = "Закрыть",
         teleport = "Телепорт",
-        copy_job = "Копир. JobID",
+        copy_job = "Копир. Job",
         copy_lua = "Копир. Lua",
-        copy_place_id = "Копир. PlaceID",
-        copy_place_name = "Копир. название",
+        copy_place_id = "PlaceID",
+        copy_place_name = "Название",
+        copy_link = "HTTPS",
         no_result = "Пока нет результата",
         resolving_user = "Ищу пользователя...",
         user_not_found = "Пользователь не найден",
@@ -104,7 +106,9 @@ local Localization = {
         lua_copied = "Lua скопирован",
         place_copied = "PlaceID скопирован",
         place_name_copied = "Название скопировано",
+        link_copied = "HTTPS ссылка скопирована",
         teleport_sent = "Телепорт отправлен",
+        teleport_failed = "Телепорт не удался — HTTPS ссылка скопирована",
     }
 }
 
@@ -349,9 +353,7 @@ local function scanPlace(placeId, targetThumb, cookie, onProgress)
         local url = ("https://games.roblox.com/v1/games/%d/servers/Public?limit=100"):format(placeId)
         if cursor ~= "" then url = url .. "&cursor=" .. HttpService:UrlEncode(cursor) end
         local d = getJson(url, cookie)
-        if not d or not d.data then
-            return nil, "api_fail"
-        end
+        if not d or not d.data then return nil, "api_fail" end
 
         local all = {}
         for _, s in ipairs(d.data) do
@@ -404,6 +406,10 @@ local function buildLua(placeId, jobId)
     return ("local TeleportService = game:GetService('TeleportService')\nlocal Players = game:GetService('Players')\nTeleportService:TeleportToPlaceInstance(%d, '%s', Players.LocalPlayer)"):format(placeId, jobId)
 end
 
+local function buildHttpsLink(placeId, jobId)
+    return ("https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s"):format(placeId, jobId)
+end
+
 local function copyText(txt)
     return pcall(function()
         if setclipboard then setclipboard(txt)
@@ -432,15 +438,14 @@ end
 if getgenv then getgenv().StreamSniperGui = screenGui end
 
 local WIDTH = 320
-local COLLAPSED_H = 270
-local EXPANDED_H = 450
+local PAD = 0.05
 
 local isMinimized = false
 local isListMinimized = true
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, WIDTH, 0, COLLAPSED_H)
-frame.Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -COLLAPSED_H / 2)
+frame.Size = UDim2.new(0, WIDTH, 0, 226)
+frame.Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -113)
 frame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
 frame.BackgroundTransparency = 0.3
 frame.Parent = screenGui
@@ -563,8 +568,8 @@ statusLabel.Parent = frame
 
 local function makeTextBox(placeholder, y)
     local box = Instance.new("TextBox")
-    box.Size = UDim2.new(0.9, 0, 0, 28)
-    box.Position = UDim2.new(0.05, 0, 0, y)
+    box.Size = UDim2.new(1 - PAD * 2, 0, 0, 28)
+    box.Position = UDim2.new(PAD, 0, 0, y)
     box.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
     box.Text = ""
     box.PlaceholderText = placeholder
@@ -594,8 +599,8 @@ local placeBox = makeTextBox(L.placeholder_place, 84)
 local cookieBox = makeTextBox(L.placeholder_cookie, 116)
 
 local warningLabel = Instance.new("TextLabel")
-warningLabel.Size = UDim2.new(0.9, 0, 0, 30)
-warningLabel.Position = UDim2.new(0.05, 0, 0, 146)
+warningLabel.Size = UDim2.new(1 - PAD * 2, 0, 0, 32)
+warningLabel.Position = UDim2.new(PAD, 0, 0, 0)
 warningLabel.BackgroundTransparency = 1
 warningLabel.Text = L.warning_cookie
 warningLabel.TextColor3 = Color3.fromRGB(255, 150, 120)
@@ -607,16 +612,9 @@ warningLabel.TextYAlignment = Enum.TextYAlignment.Top
 warningLabel.Visible = false
 warningLabel.Parent = frame
 
-local function updateWarning()
-    warningLabel.Text = L.warning_cookie
-    warningLabel.Visible = (cookieBox.Text ~= "") and not isMinimized
-end
-
-cookieBox:GetPropertyChangedSignal("Text"):Connect(updateWarning)
-
 local searchBtn = Instance.new("TextButton")
-searchBtn.Size = UDim2.new(0.9, 0, 0, 34)
-searchBtn.Position = UDim2.new(0.05, 0, 0, 180)
+searchBtn.Size = UDim2.new(1 - PAD * 2, 0, 0, 34)
+searchBtn.Position = UDim2.new(PAD, 0, 0, 148)
 searchBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 searchBtn.Text = L.start_search
 searchBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -628,8 +626,8 @@ searchCorner.CornerRadius = UDim.new(0, 6)
 searchCorner.Parent = searchBtn
 
 local listHeader = Instance.new("Frame")
-listHeader.Size = UDim2.new(0.9, 0, 0, 22)
-listHeader.Position = UDim2.new(0.05, 0, 0, 220)
+listHeader.Size = UDim2.new(1 - PAD * 2, 0, 0, 22)
+listHeader.Position = UDim2.new(PAD, 0, 0, 186)
 listHeader.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
 listHeader.BorderSizePixel = 0
 listHeader.Parent = frame
@@ -661,13 +659,14 @@ listToggleCorner.CornerRadius = UDim.new(0, 4)
 listToggleCorner.Parent = listToggleBtn
 
 local scrollFrame = Instance.new("ScrollingFrame")
-scrollFrame.Size = UDim2.new(0.9, 0, 0, 190)
-scrollFrame.Position = UDim2.new(0.05, 0, 0, 246)
+scrollFrame.Size = UDim2.new(1 - PAD * 2, 0, 0, 40)
+scrollFrame.Position = UDim2.new(PAD, 0, 0, 212)
 scrollFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 scrollFrame.BackgroundTransparency = 0.5
 scrollFrame.BorderSizePixel = 0
 scrollFrame.ScrollBarThickness = 4
 scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+scrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 scrollFrame.Visible = false
 scrollFrame.Parent = frame
 local scrollCorner = Instance.new("UICorner")
@@ -693,9 +692,50 @@ local function setResult(placeId, jobId, gameName)
     }
 end
 
+local function updateLayout()
+    if isMinimized then return end
+
+    local y = 34 + 16 + 2
+    nickBox.Position = UDim2.new(PAD, 0, 0, y)
+    y = y + 28 + 4
+
+    placeBox.Position = UDim2.new(PAD, 0, 0, y)
+    y = y + 28 + 4
+
+    cookieBox.Position = UDim2.new(PAD, 0, 0, y)
+    y = y + 28 + 4
+
+    searchBtn.Position = UDim2.new(PAD, 0, 0, y)
+    y = y + 34 + 4
+
+    if warningLabel.Visible then
+        warningLabel.Position = UDim2.new(PAD, 0, 0, y)
+        y = y + 32 + 4
+    end
+
+    listHeader.Position = UDim2.new(PAD, 0, 0, y)
+    y = y + 22 + 4
+
+    scrollFrame.Position = UDim2.new(PAD, 0, 0, y)
+
+    local sfH = scrollFrame.Visible and scrollFrame.Size.Y.Offset or 0
+    frame.Size = UDim2.new(0, WIDTH, 0, y + sfH + 10)
+end
+
+local function updateWarning()
+    warningLabel.Text = L.warning_cookie
+    warningLabel.Visible = (cookieBox.Text ~= "") and not isMinimized
+    updateLayout()
+end
+
+cookieBox:GetPropertyChangedSignal("Text"):Connect(updateWarning)
+
+----------------------------------------------------------------------
+-- Cookie help dialog
+----------------------------------------------------------------------
 local cookieDialog = Instance.new("Frame")
-cookieDialog.Size = UDim2.new(0, 320, 0, 300)
-cookieDialog.Position = UDim2.new(0.5, -160, 0.5, -150)
+cookieDialog.Size = UDim2.new(0, 300, 0, 268)
+cookieDialog.Position = UDim2.new(0.5, -150, 0.5, -134)
 cookieDialog.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 cookieDialog.BorderSizePixel = 0
 cookieDialog.Visible = false
@@ -706,7 +746,7 @@ cookieDialogCorner.CornerRadius = UDim.new(0, 8)
 cookieDialogCorner.Parent = cookieDialog
 
 local cookieTitle = Instance.new("TextLabel")
-cookieTitle.Size = UDim2.new(1, 0, 0, 25)
+cookieTitle.Size = UDim2.new(1, 0, 0, 22)
 cookieTitle.Position = UDim2.new(0, 0, 0, 5)
 cookieTitle.BackgroundTransparency = 1
 cookieTitle.Text = L.cookie_help_title
@@ -717,13 +757,13 @@ cookieTitle.ZIndex = 101
 cookieTitle.Parent = cookieDialog
 
 local cookieContent = Instance.new("TextLabel")
-cookieContent.Size = UDim2.new(0.92, 0, 0, 220)
-cookieContent.Position = UDim2.new(0.04, 0, 0, 32)
+cookieContent.Size = UDim2.new(0.92, 0, 0, 210)
+cookieContent.Position = UDim2.new(0.04, 0, 0, 28)
 cookieContent.BackgroundTransparency = 1
 cookieContent.Text = L.cookie_help_text
 cookieContent.TextColor3 = Color3.fromRGB(220, 220, 220)
 cookieContent.Font = Enum.Font.Gotham
-cookieContent.TextSize = 11
+cookieContent.TextSize = 10
 cookieContent.TextWrapped = true
 cookieContent.TextXAlignment = Enum.TextXAlignment.Left
 cookieContent.TextYAlignment = Enum.TextYAlignment.Top
@@ -731,8 +771,8 @@ cookieContent.ZIndex = 101
 cookieContent.Parent = cookieDialog
 
 local cookieClose = Instance.new("TextButton")
-cookieClose.Size = UDim2.new(0.4, 0, 0, 26)
-cookieClose.Position = UDim2.new(0.3, 0, 0, 262)
+cookieClose.Size = UDim2.new(0.4, 0, 0, 24)
+cookieClose.Position = UDim2.new(0.3, 0, 0, 240)
 cookieClose.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
 cookieClose.Text = L.close
 cookieClose.TextColor3 = Color3.new(1, 1, 1)
@@ -755,81 +795,113 @@ cookieClose.MouseButton1Click:Connect(function()
     cookieDialog.Visible = false
 end)
 
+----------------------------------------------------------------------
+-- Result list
+----------------------------------------------------------------------
+local MAX_SCROLL_H = 200
+
 local refreshList
 
 local function toggleListMinimize()
     isListMinimized = not isListMinimized
     scrollFrame.Visible = not isListMinimized
     listToggleBtn.Text = isListMinimized and "+" or "-"
-    if not isMinimized then
-        frame.Size = UDim2.new(0, WIDTH, 0, isListMinimized and COLLAPSED_H or EXPANDED_H)
-    end
+    updateLayout()
 end
 
 refreshList = function()
     for _, child in ipairs(scrollFrame:GetChildren()) do
-        if child:IsA("Frame") or child:IsA("TextLabel") or child:IsA("TextButton") then
+        if child:IsA("GuiObject") then
             child:Destroy()
         end
     end
 
     if currentResult then
         local resultFrame = Instance.new("Frame")
-        resultFrame.Size = UDim2.new(0.95, 0, 0, 96)
+        resultFrame.Size = UDim2.new(1, 0, 0, 0)
+        resultFrame.AutomaticSize = Enum.AutomaticSize.Y
         resultFrame.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
         resultFrame.BorderSizePixel = 0
+        resultFrame.LayoutOrder = 1
         resultFrame.Parent = scrollFrame
+
         local rc = Instance.new("UICorner")
         rc.CornerRadius = UDim.new(0, 6)
         rc.Parent = resultFrame
 
+        local rlayout = Instance.new("UIListLayout")
+        rlayout.Padding = UDim.new(0, 4)
+        rlayout.SortOrder = Enum.SortOrder.LayoutOrder
+        rlayout.Parent = resultFrame
+
+        local rpad = Instance.new("UIPadding")
+        rpad.PaddingLeft = UDim.new(0, 6)
+        rpad.PaddingRight = UDim.new(0, 6)
+        rpad.PaddingTop = UDim.new(0, 6)
+        rpad.PaddingBottom = UDim.new(0, 6)
+        rpad.Parent = resultFrame
+
         local nameLabel = Instance.new("TextLabel")
-        nameLabel.Size = UDim2.new(0.95, 0, 0, 14)
-        nameLabel.Position = UDim2.new(0.025, 0, 0, 2)
+        nameLabel.Size = UDim2.new(1, 0, 0, 16)
         nameLabel.BackgroundTransparency = 1
         nameLabel.Text = currentResult.gameName
         nameLabel.TextColor3 = Color3.new(1, 1, 1)
         nameLabel.Font = Enum.Font.GothamBold
-        nameLabel.TextSize = 10
+        nameLabel.TextSize = 11
         nameLabel.TextXAlignment = Enum.TextXAlignment.Left
         nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        nameLabel.LayoutOrder = 1
         nameLabel.Parent = resultFrame
 
         local placeLabel = Instance.new("TextLabel")
-        placeLabel.Size = UDim2.new(0.95, 0, 0, 12)
-        placeLabel.Position = UDim2.new(0.025, 0, 0, 17)
+        placeLabel.Size = UDim2.new(1, 0, 0, 14)
         placeLabel.BackgroundTransparency = 1
         placeLabel.Text = fmt("place_label", currentResult.placeId)
         placeLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
-        placeLabel.Font = Enum.Font.Gotham
-        placeLabel.TextSize = 10
+        placeLabel.Font = Enum.Font.Code
+        placeLabel.TextSize = 11
         placeLabel.TextXAlignment = Enum.TextXAlignment.Left
+        placeLabel.LayoutOrder = 2
         placeLabel.Parent = resultFrame
 
         local jobLabel = Instance.new("TextLabel")
-        jobLabel.Size = UDim2.new(0.95, 0, 0, 12)
-        jobLabel.Position = UDim2.new(0.025, 0, 0, 29)
+        jobLabel.Size = UDim2.new(1, 0, 0, 14)
         jobLabel.BackgroundTransparency = 1
         jobLabel.Text = fmt("job_label", tostring(currentResult.jobId))
         jobLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
-        jobLabel.Font = Enum.Font.Gotham
-        jobLabel.TextSize = 10
+        jobLabel.Font = Enum.Font.Code
+        jobLabel.TextSize = 11
         jobLabel.TextXAlignment = Enum.TextXAlignment.Left
         jobLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        jobLabel.LayoutOrder = 3
         jobLabel.Parent = resultFrame
 
-        local function actionBtn(text, x, y, w, cb, bg)
+        local function makeRow(order)
+            local row = Instance.new("Frame")
+            row.Size = UDim2.new(1, 0, 0, 22)
+            row.BackgroundTransparency = 1
+            row.LayoutOrder = order
+            row.Parent = resultFrame
+
+            local rl = Instance.new("UIListLayout")
+            rl.FillDirection = Enum.FillDirection.Horizontal
+            rl.Padding = UDim.new(0, 4)
+            rl.SortOrder = Enum.SortOrder.LayoutOrder
+            rl.Parent = row
+            return row
+        end
+
+        local function makeBtn(parentRow, text, order, cb, bg)
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(w, 0, 0, 22)
-            b.Position = UDim2.new(x, 0, 0, y)
+            b.Size = UDim2.new(1 / 3, -3, 1, 0)
+            b.LayoutOrder = order
             b.BackgroundColor3 = bg or Color3.fromRGB(60, 60, 60)
             b.Text = text
             b.TextColor3 = Color3.new(1, 1, 1)
             b.Font = Enum.Font.Gotham
             b.TextSize = 9
-            b.TextWrapped = false
             b.TextTruncate = Enum.TextTruncate.AtEnd
-            b.Parent = resultFrame
+            b.Parent = parentRow
             local c = Instance.new("UICorner")
             c.CornerRadius = UDim.new(0, 4)
             c.Parent = b
@@ -837,50 +909,66 @@ refreshList = function()
             return b
         end
 
-        actionBtn(L.teleport, 0.02, 44, 0.31, function()
-            pcall(function()
+        local row1 = makeRow(4)
+
+        makeBtn(row1, L.teleport, 1, function()
+            local ok = pcall(function()
                 TeleportService:TeleportToPlaceInstance(currentResult.placeId, currentResult.jobId, localPlayer)
             end)
-            setStatus(L.teleport_sent)
-        end)
+            if ok then
+                setStatus(L.teleport_sent)
+            else
+                copyText(buildHttpsLink(currentResult.placeId, currentResult.jobId))
+                setStatus(L.teleport_failed)
+            end
+        end, Color3.fromRGB(45, 90, 50))
 
-        actionBtn(L.copy_job, 0.345, 44, 0.31, function()
-            copyText(tostring(currentResult.jobId))
-            setStatus(L.job_copied)
-        end)
-
-        actionBtn(L.copy_lua, 0.67, 44, 0.31, function()
+        makeBtn(row1, L.copy_lua, 2, function()
             copyText(buildLua(currentResult.placeId, currentResult.jobId))
             setStatus(L.lua_copied)
         end)
 
-        actionBtn(L.copy_place_id, 0.02, 70, 0.46, function()
+        makeBtn(row1, L.copy_job, 3, function()
+            copyText(tostring(currentResult.jobId))
+            setStatus(L.job_copied)
+        end)
+
+        local row2 = makeRow(5)
+
+        makeBtn(row2, L.copy_place_id, 1, function()
             copyText(tostring(currentResult.placeId))
             setStatus(L.place_copied)
         end)
 
-        actionBtn(L.copy_place_name, 0.5, 70, 0.48, function()
+        makeBtn(row2, L.copy_place_name, 2, function()
             copyText(tostring(currentResult.gameName))
             setStatus(L.place_name_copied)
         end)
+
+        makeBtn(row2, L.copy_link, 3, function()
+            copyText(buildHttpsLink(currentResult.placeId, currentResult.jobId))
+            setStatus(L.link_copied)
+        end, Color3.fromRGB(50, 80, 120))
     else
         local noRes = Instance.new("TextLabel")
-        noRes.Size = UDim2.new(0.95, 0, 0, 18)
+        noRes.Size = UDim2.new(1, 0, 0, 20)
         noRes.BackgroundTransparency = 1
         noRes.Text = L.no_result
         noRes.TextColor3 = Color3.fromRGB(180, 180, 180)
         noRes.Font = Enum.Font.Gotham
         noRes.TextSize = 11
+        noRes.LayoutOrder = 1
         noRes.Parent = scrollFrame
     end
 
     local helpBtn = Instance.new("TextButton")
-    helpBtn.Size = UDim2.new(0.95, 0, 0, 26)
+    helpBtn.Size = UDim2.new(1, 0, 0, 26)
     helpBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
     helpBtn.Text = L.cookie_help_btn
     helpBtn.TextColor3 = Color3.new(1, 1, 1)
     helpBtn.Font = Enum.Font.Gotham
     helpBtn.TextSize = 10
+    helpBtn.LayoutOrder = 10
     helpBtn.Parent = scrollFrame
     local hc = Instance.new("UICorner")
     hc.CornerRadius = UDim.new(0, 4)
@@ -888,7 +976,12 @@ refreshList = function()
     helpBtn.MouseButton1Click:Connect(showCookieHelp)
 
     task.defer(function()
-        scrollFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
+        task.wait()
+        local contentH = listLayout.AbsoluteContentSize.Y + 8
+        local h = math.min(contentH, MAX_SCROLL_H)
+        scrollFrame.CanvasSize = UDim2.new(0, 0, 0, contentH)
+        scrollFrame.Size = UDim2.new(1 - PAD * 2, 0, 0, h)
+        updateLayout()
     end)
 end
 
@@ -912,10 +1005,8 @@ local function applyLanguage()
     cookieTitle.Text = L.cookie_help_title
     cookieContent.Text = L.cookie_help_text
     cookieClose.Text = L.close
-    updateWarning()
-    if not running then
-        statusLabel.Text = L.status_ready
-    end
+    warningLabel.Text = L.warning_cookie
+    if not running then statusLabel.Text = L.status_ready end
     refreshList()
 end
 
@@ -958,16 +1049,10 @@ local function startSearch()
 
             setStatus(L.resolving_user)
             local uid = resolveUserId(nick, cookie)
-            if not uid then
-                setStatus(L.user_not_found)
-                return
-            end
+            if not uid then setStatus(L.user_not_found); return end
 
             local thumb = getThumbnail(uid, cookie)
-            if not thumb then
-                setStatus(L.no_thumb)
-                return
-            end
+            if not thumb then setStatus(L.no_thumb); return end
 
             local function progress(page, tokens, placeId)
                 setStatus(fmt("scan_progress", placeId, page, tokens))
@@ -1053,10 +1138,7 @@ local function startSearch()
             end
         end)
 
-        if not ok then
-            setStatus("Error: " .. tostring(err))
-        end
-
+        if not ok then setStatus("Error: " .. tostring(err)) end
         running = false
         abort = false
         setRunningUI(false)
@@ -1095,9 +1177,7 @@ local function toggleMinimize()
         title.Text = "SS"
         title.Size = UDim2.new(1, 0, 1, 0)
         title.Position = UDim2.new(0, 0, 0, 0)
-        for _, el in ipairs(elementsToHide) do
-            el.Visible = false
-        end
+        for _, el in ipairs(elementsToHide) do el.Visible = false end
         warningLabel.Visible = false
         frame.Size = UDim2.new(0, 60, 0, 30)
         invisibleExpandBtn.Visible = true
@@ -1106,14 +1186,12 @@ local function toggleMinimize()
         title.Text = "Stream Sniper"
         title.Size = UDim2.new(1, 0, 0, 25)
         title.Position = UDim2.new(0, 0, 0, 5)
-        for _, el in ipairs(elementsToHide) do
-            el.Visible = true
-        end
+        for _, el in ipairs(elementsToHide) do el.Visible = true end
         scrollFrame.Visible = not isListMinimized
         listToggleBtn.Text = isListMinimized and "+" or "-"
-        frame.Size = UDim2.new(0, WIDTH, 0, isListMinimized and COLLAPSED_H or EXPANDED_H)
         invisibleExpandBtn.Visible = false
         updateWarning()
+        updateLayout()
     end
 end
 
@@ -1123,6 +1201,8 @@ invisibleExpandBtn.MouseButton1Click:Connect(function()
 end)
 
 applyLanguage()
+updateWarning()
+updateLayout()
 refreshList()
 
 task.spawn(function()
