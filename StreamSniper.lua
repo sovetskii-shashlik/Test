@@ -13,6 +13,8 @@ local Config = {
     DefaultLanguage = "en",
 }
 
+local WARNING_STR = "_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_"
+
 local Localization = {
     en = {
         title = "Stream Sniper",
@@ -27,11 +29,13 @@ local Localization = {
         list_header = "Actions & help",
         cookie_help_btn = "Cookie help (Kiwi Browser)",
         cookie_help_title = "How to get cookie",
-        cookie_help_text = "1. Install Kiwi Browser from Google Play.\n2. Open roblox.com and log in.\n3. Install Cookie-Editor extension in Kiwi.\n4. Menu (⋮) → Extensions → Cookie-Editor.\n5. Find .ROBLOSECURITY and copy Value.\n6. Paste it into cookie field.\n\n⚠ Never share this value with anyone.",
+        cookie_help_text = "1. Install Kiwi Browser (Google Play).\n2. Open roblox.com and log in.\n3. Tap the three dots next to the address bar.\n4. Tap Developers.\n5. Tap Storage Manager.\n6. Tap cookies.\n7. Find the 7th item named .ROBLOSECURITY.\n8. Copy everything after:\n" .. WARNING_STR .. "\n9. Paste into Stream Sniper.",
         close = "Close",
         teleport = "Teleport",
         copy_job = "Copy JobID",
         copy_lua = "Copy Lua",
+        copy_place_id = "Copy PlaceID",
+        copy_place_name = "Copy Place Name",
         no_result = "No result yet",
         resolving_user = "Resolving user...",
         user_not_found = "User not found",
@@ -40,7 +44,7 @@ local Localization = {
         scanning_current = "Scanning current place %d...",
         scanning_target = "Scanning place %d...",
         scan_progress = "Scanning %d: page %d (%d tokens)",
-        found = "Found! Teleporting...",
+        found = "Found! Press Teleport.",
         not_found = "Not found",
         manual_not_found = "Not found in manual place",
         place_not_defined = "PlaceID not determined",
@@ -53,6 +57,8 @@ local Localization = {
         job_label = "JobID: %s",
         job_copied = "JobID copied",
         lua_copied = "Lua copied",
+        place_copied = "PlaceID copied",
+        place_name_copied = "Place name copied",
         teleport_sent = "Teleport sent",
     },
     ru = {
@@ -68,11 +74,13 @@ local Localization = {
         list_header = "Действия и помощь",
         cookie_help_btn = "Помощь с cookie (Kiwi Browser)",
         cookie_help_title = "Как получить cookie",
-        cookie_help_text = "1. Установи Kiwi Browser из Google Play.\n2. Открой roblox.com и войди в аккаунт.\n3. Установи расширение Cookie-Editor в Kiwi.\n4. Меню (⋮) → Extensions → Cookie-Editor.\n5. Найди .ROBLOSECURITY и скопируй Value.\n6. Вставь в поле cookie.\n\n⚠ Никому не передавай это значение.",
+        cookie_help_text = "1. Установи Kiwi Browser (Google Play).\n2. Открой roblox.com и войди в аккаунт.\n3. Нажми три точки рядом со строкой ввода.\n4. Нажми Developers.\n5. Нажми Storage Manager.\n6. Нажми cookies.\n7. Найди 7-й пункт с названием .ROBLOSECURITY.\n8. Скопируй всё после:\n" .. WARNING_STR .. "\n9. Вставь в Stream Sniper.",
         close = "Закрыть",
         teleport = "Телепорт",
-        copy_job = "Копировать JobID",
-        copy_lua = "Копировать Lua",
+        copy_job = "Копир. JobID",
+        copy_lua = "Копир. Lua",
+        copy_place_id = "Копир. PlaceID",
+        copy_place_name = "Копир. название",
         no_result = "Пока нет результата",
         resolving_user = "Ищу пользователя...",
         user_not_found = "Пользователь не найден",
@@ -81,7 +89,7 @@ local Localization = {
         scanning_current = "Скан текущего плейса %d...",
         scanning_target = "Скан плейса %d...",
         scan_progress = "Скан %d: стр. %d (%d токенов)",
-        found = "Найдено! Телепорт...",
+        found = "Найдено! Нажми Телепорт.",
         not_found = "Не найдено",
         manual_not_found = "В ручном плейсе не найдено",
         place_not_defined = "PlaceID не определён",
@@ -94,6 +102,8 @@ local Localization = {
         job_label = "JobID: %s",
         job_copied = "JobID скопирован",
         lua_copied = "Lua скопирован",
+        place_copied = "PlaceID скопирован",
+        place_name_copied = "Название скопировано",
         teleport_sent = "Телепорт отправлен",
     }
 }
@@ -421,9 +431,9 @@ else
 end
 if getgenv then getgenv().StreamSniperGui = screenGui end
 
-local COLLAPSED_H = 240
-local EXPANDED_H = 345
-local WIDTH = 250
+local WIDTH = 320
+local COLLAPSED_H = 270
+local EXPANDED_H = 450
 
 local isMinimized = false
 local isListMinimized = true
@@ -529,7 +539,7 @@ task.spawn(animateTextGradient)
 
 local langBtn = Instance.new("TextButton")
 langBtn.Size = UDim2.new(0, 35, 0, 25)
-langBtn.Position = UDim2.new(1, -WIDTH + 10, 0, 5)
+langBtn.Position = UDim2.new(1, -70, 0, 5)
 langBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 langBtn.Text = L.lang_switch
 langBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -553,7 +563,7 @@ statusLabel.Parent = frame
 
 local function makeTextBox(placeholder, y)
     local box = Instance.new("TextBox")
-    box.Size = UDim2.new(0.9, 0, 0, 26)
+    box.Size = UDim2.new(0.9, 0, 0, 28)
     box.Position = UDim2.new(0.05, 0, 0, y)
     box.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
     box.Text = ""
@@ -564,7 +574,15 @@ local function makeTextBox(placeholder, y)
     box.Font = Enum.Font.Code
     box.TextSize = 13
     box.TextXAlignment = Enum.TextXAlignment.Left
+    box.TextWrapped = false
+    box.ClipsDescendants = true
     box.Parent = frame
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 6)
+    pad.PaddingRight = UDim.new(0, 6)
+    pad.Parent = box
+
     local c = Instance.new("UICorner")
     c.CornerRadius = UDim.new(0, 6)
     c.Parent = box
@@ -572,12 +590,12 @@ local function makeTextBox(placeholder, y)
 end
 
 local nickBox = makeTextBox(L.placeholder_nick, 52)
-local placeBox = makeTextBox(L.placeholder_place, 82)
-local cookieBox = makeTextBox(L.placeholder_cookie, 112)
+local placeBox = makeTextBox(L.placeholder_place, 84)
+local cookieBox = makeTextBox(L.placeholder_cookie, 116)
 
 local warningLabel = Instance.new("TextLabel")
-warningLabel.Size = UDim2.new(0.9, 0, 0, 28)
-warningLabel.Position = UDim2.new(0.05, 0, 0, 140)
+warningLabel.Size = UDim2.new(0.9, 0, 0, 30)
+warningLabel.Position = UDim2.new(0.05, 0, 0, 146)
 warningLabel.BackgroundTransparency = 1
 warningLabel.Text = L.warning_cookie
 warningLabel.TextColor3 = Color3.fromRGB(255, 150, 120)
@@ -585,6 +603,7 @@ warningLabel.Font = Enum.Font.Gotham
 warningLabel.TextSize = 10
 warningLabel.TextWrapped = true
 warningLabel.TextXAlignment = Enum.TextXAlignment.Left
+warningLabel.TextYAlignment = Enum.TextYAlignment.Top
 warningLabel.Visible = false
 warningLabel.Parent = frame
 
@@ -596,8 +615,8 @@ end
 cookieBox:GetPropertyChangedSignal("Text"):Connect(updateWarning)
 
 local searchBtn = Instance.new("TextButton")
-searchBtn.Size = UDim2.new(0.9, 0, 0, 32)
-searchBtn.Position = UDim2.new(0.05, 0, 0, 172)
+searchBtn.Size = UDim2.new(0.9, 0, 0, 34)
+searchBtn.Position = UDim2.new(0.05, 0, 0, 180)
 searchBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
 searchBtn.Text = L.start_search
 searchBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -610,7 +629,7 @@ searchCorner.Parent = searchBtn
 
 local listHeader = Instance.new("Frame")
 listHeader.Size = UDim2.new(0.9, 0, 0, 22)
-listHeader.Position = UDim2.new(0.05, 0, 0, 210)
+listHeader.Position = UDim2.new(0.05, 0, 0, 220)
 listHeader.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
 listHeader.BorderSizePixel = 0
 listHeader.Parent = frame
@@ -642,8 +661,8 @@ listToggleCorner.CornerRadius = UDim.new(0, 4)
 listToggleCorner.Parent = listToggleBtn
 
 local scrollFrame = Instance.new("ScrollingFrame")
-scrollFrame.Size = UDim2.new(0.9, 0, 0, 100)
-scrollFrame.Position = UDim2.new(0.05, 0, 0, 236)
+scrollFrame.Size = UDim2.new(0.9, 0, 0, 190)
+scrollFrame.Position = UDim2.new(0.05, 0, 0, 246)
 scrollFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
 scrollFrame.BackgroundTransparency = 0.5
 scrollFrame.BorderSizePixel = 0
@@ -675,8 +694,8 @@ local function setResult(placeId, jobId, gameName)
 end
 
 local cookieDialog = Instance.new("Frame")
-cookieDialog.Size = UDim2.new(0, 250, 0, 230)
-cookieDialog.Position = UDim2.new(0.5, -125, 0.5, -115)
+cookieDialog.Size = UDim2.new(0, 320, 0, 300)
+cookieDialog.Position = UDim2.new(0.5, -160, 0.5, -150)
 cookieDialog.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
 cookieDialog.BorderSizePixel = 0
 cookieDialog.Visible = false
@@ -698,8 +717,8 @@ cookieTitle.ZIndex = 101
 cookieTitle.Parent = cookieDialog
 
 local cookieContent = Instance.new("TextLabel")
-cookieContent.Size = UDim2.new(0.9, 0, 0, 155)
-cookieContent.Position = UDim2.new(0.05, 0, 0, 30)
+cookieContent.Size = UDim2.new(0.92, 0, 0, 220)
+cookieContent.Position = UDim2.new(0.04, 0, 0, 32)
 cookieContent.BackgroundTransparency = 1
 cookieContent.Text = L.cookie_help_text
 cookieContent.TextColor3 = Color3.fromRGB(220, 220, 220)
@@ -713,7 +732,7 @@ cookieContent.Parent = cookieDialog
 
 local cookieClose = Instance.new("TextButton")
 cookieClose.Size = UDim2.new(0.4, 0, 0, 26)
-cookieClose.Position = UDim2.new(0.3, 0, 0, 192)
+cookieClose.Position = UDim2.new(0.3, 0, 0, 262)
 cookieClose.BackgroundColor3 = Color3.fromRGB(80, 20, 20)
 cookieClose.Text = L.close
 cookieClose.TextColor3 = Color3.new(1, 1, 1)
@@ -736,7 +755,18 @@ cookieClose.MouseButton1Click:Connect(function()
     cookieDialog.Visible = false
 end)
 
-local function refreshList()
+local refreshList
+
+local function toggleListMinimize()
+    isListMinimized = not isListMinimized
+    scrollFrame.Visible = not isListMinimized
+    listToggleBtn.Text = isListMinimized and "+" or "-"
+    if not isMinimized then
+        frame.Size = UDim2.new(0, WIDTH, 0, isListMinimized and COLLAPSED_H or EXPANDED_H)
+    end
+end
+
+refreshList = function()
     for _, child in ipairs(scrollFrame:GetChildren()) do
         if child:IsA("Frame") or child:IsA("TextLabel") or child:IsA("TextButton") then
             child:Destroy()
@@ -745,7 +775,7 @@ local function refreshList()
 
     if currentResult then
         local resultFrame = Instance.new("Frame")
-        resultFrame.Size = UDim2.new(0.95, 0, 0, 68)
+        resultFrame.Size = UDim2.new(0.95, 0, 0, 96)
         resultFrame.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
         resultFrame.BorderSizePixel = 0
         resultFrame.Parent = scrollFrame
@@ -788,15 +818,17 @@ local function refreshList()
         jobLabel.TextTruncate = Enum.TextTruncate.AtEnd
         jobLabel.Parent = resultFrame
 
-        local function actionBtn(text, x, w, cb, bg)
+        local function actionBtn(text, x, y, w, cb, bg)
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(w, 0, 0, 20)
-            b.Position = UDim2.new(x, 0, 0, 44)
+            b.Size = UDim2.new(w, 0, 0, 22)
+            b.Position = UDim2.new(x, 0, 0, y)
             b.BackgroundColor3 = bg or Color3.fromRGB(60, 60, 60)
             b.Text = text
             b.TextColor3 = Color3.new(1, 1, 1)
             b.Font = Enum.Font.Gotham
             b.TextSize = 9
+            b.TextWrapped = false
+            b.TextTruncate = Enum.TextTruncate.AtEnd
             b.Parent = resultFrame
             local c = Instance.new("UICorner")
             c.CornerRadius = UDim.new(0, 4)
@@ -805,21 +837,31 @@ local function refreshList()
             return b
         end
 
-        actionBtn(L.teleport, 0.02, 0.31, function()
+        actionBtn(L.teleport, 0.02, 44, 0.31, function()
             pcall(function()
                 TeleportService:TeleportToPlaceInstance(currentResult.placeId, currentResult.jobId, localPlayer)
             end)
             setStatus(L.teleport_sent)
         end)
 
-        actionBtn(L.copy_job, 0.345, 0.31, function()
+        actionBtn(L.copy_job, 0.345, 44, 0.31, function()
             copyText(tostring(currentResult.jobId))
             setStatus(L.job_copied)
         end)
 
-        actionBtn(L.copy_lua, 0.67, 0.31, function()
+        actionBtn(L.copy_lua, 0.67, 44, 0.31, function()
             copyText(buildLua(currentResult.placeId, currentResult.jobId))
             setStatus(L.lua_copied)
+        end)
+
+        actionBtn(L.copy_place_id, 0.02, 70, 0.46, function()
+            copyText(tostring(currentResult.placeId))
+            setStatus(L.place_copied)
+        end)
+
+        actionBtn(L.copy_place_name, 0.5, 70, 0.48, function()
+            copyText(tostring(currentResult.gameName))
+            setStatus(L.place_name_copied)
         end)
     else
         local noRes = Instance.new("TextLabel")
@@ -833,7 +875,7 @@ local function refreshList()
     end
 
     local helpBtn = Instance.new("TextButton")
-    helpBtn.Size = UDim2.new(0.95, 0, 0, 24)
+    helpBtn.Size = UDim2.new(0.95, 0, 0, 26)
     helpBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
     helpBtn.Text = L.cookie_help_btn
     helpBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -908,10 +950,8 @@ local function startSearch()
                 if p.Name:lower() == low or p.DisplayName:lower() == low then
                     setResult(game.PlaceId, game.JobId, L.current_server)
                     setStatus(L.found)
-                    task.wait(0.6)
-                    pcall(function()
-                        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, localPlayer)
-                    end)
+                    if isListMinimized then toggleListMinimize() end
+                    refreshList()
                     return
                 end
             end
@@ -936,10 +976,8 @@ local function startSearch()
             local function finish(pid, jid, name)
                 setResult(pid, jid, name)
                 setStatus(L.found)
-                task.wait(0.5)
-                pcall(function()
-                    TeleportService:TeleportToPlaceInstance(pid, jid, localPlayer)
-                end)
+                if isListMinimized then toggleListMinimize() end
+                refreshList()
             end
 
             if manualPlace and manualPlace > 0 then
@@ -947,7 +985,8 @@ local function startSearch()
                 local job, scanErr = scanPlace(manualPlace, thumb, cookie, progress)
                 if abort then setStatus(L.stopped); return end
                 if job then
-                    finish(manualPlace, job, ("Place %d"):format(manualPlace))
+                    local _, gname = getPlaceInfo(manualPlace, cookie)
+                    finish(manualPlace, job, gname or ("Place %d"):format(manualPlace))
                 else
                     setStatus(L.manual_not_found)
                 end
@@ -1033,15 +1072,6 @@ langBtn.MouseButton1Click:Connect(function()
     switchLang()
     applyLanguage()
 end)
-
-local function toggleListMinimize()
-    isListMinimized = not isListMinimized
-    scrollFrame.Visible = not isListMinimized
-    listToggleBtn.Text = isListMinimized and "+" or "-"
-    if not isMinimized then
-        frame.Size = UDim2.new(0, WIDTH, 0, isListMinimized and COLLAPSED_H or EXPANDED_H)
-    end
-end
 
 listToggleBtn.MouseButton1Click:Connect(toggleListMinimize)
 
