@@ -2534,3 +2534,12 @@ antiFlyerBtn.MouseButton1Click:Connect(function()
         setToggle(antiFlyerBtn, "Magnitude Anti-Flyer", false)
     end
 end)
+
+localPlayer.CharacterAdded:Connect(function(character)
+    character:WaitForChild("HumanoidRootPart")
+    for _ = 1, 3 do
+        task.wait(0.5)
+        if strength.enabled then strength.apply(character, true) end
+        if lightness.enabled then lightness.apply(character, true) end
+    end
+end)
