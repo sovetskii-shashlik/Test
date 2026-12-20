@@ -355,23 +355,13 @@ local antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFl
         "Punch Fling",
     }))
 
-local lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn, antiPlaceTpBtn =
+local lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn =
     table.unpack(createPage({
         "Lightness: OFF",
         "Big Gravity: OFF",
         "Anti Tornado: OFF",
         "Auto Equip: OFF",
         "Magnitude Anti-Flyer: OFF",
-        "Anti Place tp: OFF",
-    }))
-
-local cframeTpBtn, positionTpBtn, pivotTpBtn, sppcfTpBtn, moveToTpBtn =
-    table.unpack(createPage({
-        "Anti CFrame tp: OFF",
-        "Anti Position tp: OFF",
-        "Anti PivotTo tp: OFF",
-        "Anti SPPCF tp: OFF",
-        "Anti M:MoveTo tp: OFF",
     }))
 
 local statusLabel = Instance.new("TextLabel")
@@ -398,8 +388,7 @@ local pages = {
     { inputBox, flingRow, touchFlingBtn, antiFlingBtn, antiKillBtn, noclipBtn },
     { strengthBtn, spawnpointBtn, antiSlapBtn, colenAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
     { antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn },
-    { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn, antiPlaceTpBtn },
-    { cframeTpBtn, positionTpBtn, pivotTpBtn, sppcfTpBtn, moveToTpBtn },
+    { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn },
 }
 local currentPage = 1
 
@@ -2554,102 +2543,3 @@ localPlayer.CharacterAdded:Connect(function(character)
         if lightness.enabled then lightness.apply(character, true) end
     end
 end)
-
-----------------------------------------------------------------------
--- ANTI TELEPORT (страница 4: Place, страница 5: остальные)
--- Хуки блокируют вызовы из скриптов игры. Твои вызовы проходят (checkcaller).
-----------------------------------------------------------------------
-local TeleportService = game:GetService("TeleportService")
-
-local AT = { place = false, cframe = false, position = false, pivot = false, sppcf = false, moveto = false }
-local PLACE_METHODS = {
-    Teleport = true, TeleportToPlaceInstance = true, TeleportToPrivateServer = true,
-    TeleportToSpawnByName = true, TeleportAsync = true, TeleportPartyAsync = true,
-}
-local teleportHooked = false
-
-local function isOwn()
-    return checkcaller and checkcaller() or false
-end
-
--- часть моего персонажа (или он сам)?
-local function isMine(inst)
-    local char = localPlayer.Character
-    local current = inst
-    while char and current and current ~= Workspace do
-        if current == char then return true end
-        current = current.Parent
-    end
-    return false
-end
-
-local function ensureTeleportHooks()
-    if teleportHooked then return true end
-    if not (hookmetamethod and getnamecallmethod) then return false end
-    teleportHooked = true
-    local wrap = newcclosure or function(f) return f end
-
-    local oldNamecall
-    oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-        local method = getnamecallmethod()
-        local block = false
-
-        if PLACE_METHODS[method] then
-            block = AT.place and self == TeleportService
-        elseif method == "PivotTo" then
-            block = AT.pivot and isMine(self)
-        elseif method == "SetPrimaryPartCFrame" then
-            block = AT.sppcf and isMine(self)
-        elseif method == "MoveTo" then
-            -- только Model:MoveTo, а Humanoid:MoveTo (ходьба) не трогаем
-            block = AT.moveto and self.ClassName == "Model" and isMine(self)
-        end
-
-        if block and not isOwn() then
-            return nil
-        end
-        return oldNamecall(self, ...)
-    end))
-
-    local oldNewIndexHook
-    oldNewIndexHook = hookmetamethod(game, "__newindex", wrap(function(self, key, value)
-        if (key == "CFrame" and AT.cframe) or (key == "Position" and AT.position) then
-            if self:IsA("BasePart") and isMine(self) and not isOwn() then
-                return
-            end
-        end
-        return oldNewIndexHook(self, key, value)
-    end))
-
-    if hookfunction then -- вызовы через точку: TeleportService.Teleport(...)
-        for name in pairs(PLACE_METHODS) do
-            pcall(function()
-                local old
-                old = hookfunction(TeleportService[name], wrap(function(self, ...)
-                    if AT.place and not isOwn() then return nil end
-                    return old(self, ...)
-                end))
-            end)
-        end
-    end
-
-    return true
-end
-
-local function bindAntiTeleport(button, label, key)
-    button.MouseButton1Click:Connect(function()
-        if not AT[key] and not ensureTeleportHooks() then
-            notify(label, "Your exploit does not support hooks (missing hookmetamethod)", 3)
-            return
-        end
-        AT[key] = not AT[key]
-        setToggle(button, label, AT[key])
-    end)
-end
-
-bindAntiTeleport(antiPlaceTpBtn, "Anti Place tp", "place")
-bindAntiTeleport(cframeTpBtn, "Anti CFrame tp", "cframe")
-bindAntiTeleport(positionTpBtn, "Anti Position tp", "position")
-bindAntiTeleport(pivotTpBtn, "Anti PivotTo tp", "pivot")
-bindAntiTeleport(sppcfTpBtn, "Anti SPPCF tp", "sppcf")
-bindAntiTeleport(moveToTpBtn, "Anti M:MoveTo tp", "moveto")
