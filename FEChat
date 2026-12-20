@@ -951,13 +951,15 @@ inputBox.FocusLost:Connect(function(enterPressed)
 end)
 
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
-local content, isReady = Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+local thumbType = Enum.ThumbnailType.HeadShot
+local thumbSize = Enum.ThumbnailSize.Size420x420
+local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbSize)
 
-StarterGui:SetCore("SendNotification", {
-    Title = "Herobrine FE Chat",
-    Text = "Fly GUI style v14",
+game:GetService("StarterGui"):SetCore("SendNotification", {
+    Title = "FE Chat GUI",
+    Text = "version V2.5",
     Icon = content,
-    Duration = 7,
+    Duration = 7
 })
 
 toggleMinimize()
