@@ -1,4 +1,4 @@
---// Fling Gui V50.0 (refactored)
+--// Fling Gui V55.0 (refactored)
 --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
@@ -388,7 +388,15 @@ local pages = {
     { inputBox, flingRow, touchFlingBtn, antiFlingBtn, antiKillBtn, noclipBtn },
     { strengthBtn, spawnpointBtn, antiSlapBtn, colenAntiFlingBtn, infinitePositionBtn, ndsAntiFallBtn },
     { antiSitBtn, antiConveyorBtn, freeCamBtn, invisBtn, antiRagdollBtn, punchFlingBtn },
-    { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn },
+    { lightnessBtn, bigGravityBtn, antiTornadoBtn, autoEquipBtn, antiFlyerBtn, createButton("Anti Place tp: OFF", 240, false) },
+    createPage({
+        "Anti CFrame tp: OFF",
+        "Anti Position tp: OFF",
+        "Anti PivotTo tp: OFF",
+        "Anti SPPCF tp: OFF",
+        "Anti M:MoveTo tp: OFF",
+        "Anti Jump tp: OFF",
+    }),
 }
 local currentPage = 1
 
@@ -2410,7 +2418,7 @@ local content, isReady = Players:GetUserThumbnailAsync(
 
 StarterGui:SetCore("SendNotification", {
     Title = "Fling GUI",
-    Text = "version V50.0",
+    Text = "version V55.0",
     Icon = content,
     Duration = 7,
 })
@@ -2542,4 +2550,179 @@ localPlayer.CharacterAdded:Connect(function(character)
         if strength.enabled then strength.apply(character, true) end
         if lightness.enabled then lightness.apply(character, true) end
     end
+end)
+
+
+----------------------------------------------------------------------
+-- ANTI TELEPORT (страница 4: Place, страница 5: остальные + Jump)
+-- Всё внутри функции, чтобы не плодить локальные переменные верхнего уровня.
+-- Хуки блокируют ВСЕ подходящие вызовы, без фильтра checkcaller (он у экзекутора
+-- считает своим что угодно). Свои функции Fling GUI тоже блокируются, пока кнопка включена,
+-- КРОМЕ jump / CFrame / SPPCF: их флинг использует, поэтому при активном Fling Players
+-- (и FLING_GRACE секунд после него, пока персонаж возвращается назад) они разрешены.
+-- Anti Jump: откат рывка позиции (ловит и серверные телепорты, как в бета-скрипте).
+-- Строка Status показывает, что именно было заблокировано.
+----------------------------------------------------------------------
+task.spawn(function()
+    local TeleportService = game:GetService("TeleportService")
+
+    local AT = { place = false, cframe = false, position = false, pivot = false, sppcf = false, moveto = false, jump = false }
+    local PLACE_METHODS = {
+        Teleport = true, TeleportToPlaceInstance = true, TeleportToPrivateServer = true,
+        TeleportToSpawnByName = true, TeleportAsync = true, TeleportPartyAsync = true,
+    }
+    local JUMP_STEP = 30    -- студов за кадр: рывок больше этого считается телепортом
+    local FLING_GRACE = 2   -- секунд после остановки флинга, пока он возвращает персонажа назад
+    local rolling = false   -- наш собственный откат не должен блокироваться хуком
+    local lastFling = 0
+    local teleportHooked = false
+
+    -- флинг сейчас активен (или только что закончился)?
+    local function flingAllowed()
+        if flingActive then
+            lastFling = tick()
+            return true
+        end
+        return tick() - lastFling < FLING_GRACE
+    end
+
+    -- часть моего персонажа (или он сам)?
+    local function isMine(inst)
+        local char = localPlayer.Character
+        local current = inst
+        while char and current and current ~= Workspace do
+            if current == char then return true end
+            current = current.Parent
+        end
+        return false
+    end
+
+    local function blocked(what)
+        statusLabel.Text = "TP blocked: " .. what
+    end
+
+    local function ensureTeleportHooks()
+        if teleportHooked then return true end
+        if not (hookmetamethod and getnamecallmethod) then return false end
+        teleportHooked = true
+        local wrap = newcclosure or function(f) return f end
+
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            local method = getnamecallmethod()
+
+            if PLACE_METHODS[method] then
+                if AT.place and self == TeleportService then
+                    blocked(method)
+                    return nil
+                end
+            elseif method == "PivotTo" then
+                if AT.pivot and isMine(self) then
+                    blocked(method)
+                    return nil
+                end
+            elseif method == "SetPrimaryPartCFrame" then
+                if AT.sppcf and isMine(self) and not flingAllowed() then
+                    blocked(method)
+                    return nil
+                end
+            elseif method == "MoveTo" then
+                -- только Model:MoveTo, а Humanoid:MoveTo (ходьба) не трогаем
+                if AT.moveto and self.ClassName == "Model" and isMine(self) then
+                    blocked(method)
+                    return nil
+                end
+            end
+
+            return oldNamecall(self, ...)
+        end))
+
+        local oldNewIndexHook
+        oldNewIndexHook = hookmetamethod(game, "__newindex", wrap(function(self, key, value)
+            if not rolling then
+                local on = (key == "CFrame" and AT.cframe and not flingAllowed())
+                    or (key == "Position" and AT.position)
+                if on and self:IsA("BasePart") and isMine(self) then
+                    blocked(key)
+                    return
+                end
+            end
+            return oldNewIndexHook(self, key, value)
+        end))
+
+        if hookfunction then -- вызовы через точку: TeleportService.Teleport(...)
+            for name in pairs(PLACE_METHODS) do
+                pcall(function()
+                    local old
+                    old = hookfunction(TeleportService[name], wrap(function(self, ...)
+                        if AT.place then
+                            blocked(name)
+                            return nil
+                        end
+                        return old(self, ...)
+                    end))
+                end)
+            end
+        end
+
+        return true
+    end
+
+    -- Anti Jump: если корень за кадр улетел дальше порога, возвращаем на прежнее место
+    local last, lastRoot
+    RunService.Heartbeat:Connect(function(dt)
+        if flingActive then lastFling = tick() end
+
+        if not AT.jump then
+            last = nil
+            return
+        end
+
+        local character = localPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then
+            last = nil
+            return
+        end
+
+        -- при активном флинге рывки разрешены, эталонная точка просто следует за персонажем
+        if flingAllowed() then
+            last, lastRoot = root.CFrame, root
+            return
+        end
+
+        if last and lastRoot == root and dt < 0.5 then
+            local allowed = math.max(JUMP_STEP, root.AssemblyLinearVelocity.Magnitude * dt * 2)
+            if (root.Position - last.Position).Magnitude > allowed then
+                rolling = true
+                root.CFrame = last
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                rolling = false
+                blocked("jump (rollback)")
+                return -- last не обновляем: точка до рывка остаётся эталоном
+            end
+        end
+
+        last, lastRoot = root.CFrame, root
+    end)
+
+    local function bindAntiTeleport(button, label, key, needsHooks)
+        button.MouseButton1Click:Connect(function()
+            if needsHooks and not AT[key] and not ensureTeleportHooks() then
+                notify(label, "Your exploit does not support hooks (missing hookmetamethod)", 3)
+                return
+            end
+            AT[key] = not AT[key]
+            setToggle(button, label, AT[key])
+        end)
+    end
+
+    bindAntiTeleport(pages[4][6], "Anti Place tp", "place", true)
+    bindAntiTeleport(pages[5][1], "Anti CFrame tp", "cframe", true)
+    bindAntiTeleport(pages[5][2], "Anti Position tp", "position", true)
+    bindAntiTeleport(pages[5][3], "Anti PivotTo tp", "pivot", true)
+    bindAntiTeleport(pages[5][4], "Anti SPPCF tp", "sppcf", true)
+    bindAntiTeleport(pages[5][5], "Anti M:MoveTo tp", "moveto", true)
+    bindAntiTeleport(pages[5][6], "Anti Jump tp", "jump", false)
 end)
