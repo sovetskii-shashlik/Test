@@ -2,10 +2,9 @@
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
 local TeleportService = game:GetService("TeleportService")
+local StarterGui = game:GetService("StarterGui")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -15,23 +14,21 @@ local RELAYS = {
     {name = "envs.net", http = "https://ntfy.envs.net", ws = "wss://ntfy.envs.net", enabled = true},
 }
 
-local ROOM_OVERRIDE = nil
 local GLOBAL_TOPIC = "hbfe-global"
-
 local MAX_LEN = 200
 local MAX_LINES = 100
 local TYPING_RESEND = 3
 local TYPING_EXPIRE = 6
+local TOAST_TIME = 4
 local PRESENCE_INTERVAL = 12
 local PRESENCE_EXPIRE = 25
+local ICON_IMAGE = "rbxassetid://73776271952263"
 
 local WHITE = Color3.fromRGB(255, 255, 255)
-local FRAME_BG = Color3.fromRGB(40, 40, 40)
-local INPUT_BG = Color3.fromRGB(30, 30, 30)
-local COLOR_OFF = Color3.fromRGB(60, 60, 60)
-local COLOR_ON = Color3.fromRGB(80, 20, 20)
-local COLOR_JOIN = Color3.fromRGB(40, 80, 160)
-local COLOR_COPY = Color3.fromRGB(40, 120, 70)
+local PURPLE = Color3.fromRGB(35, 15, 55)
+local DARK = Color3.fromRGB(25, 10, 40)
+local GRAY = Color3.fromRGB(190, 190, 190)
+local GREEN = Color3.fromRGB(40, 120, 70)
 
 local COLOR_MODE_LOCAL = Color3.fromRGB(120, 220, 120)
 local COLOR_MODE_GLOBAL = Color3.fromRGB(255, 180, 80)
@@ -39,23 +36,6 @@ local COLOR_NOTIFY_LOCAL = Color3.fromRGB(255, 80, 80)
 local COLOR_NOTIFY_GLOBAL = Color3.fromRGB(100, 160, 255)
 local COLOR_NOTIFY_FRIEND = Color3.fromRGB(120, 255, 120)
 local COLOR_NOTIFY_PLAYER = Color3.fromRGB(200, 200, 200)
-
-local isGlobal = false
-
-local function getLocalTopic()
-    local job = game.JobId
-    if not job or job == "" then
-        return "hbfe-local-" .. tostring(game.PlaceId)
-    end
-    return "hbfe-local-" .. tostring(job):gsub("[^%w_%-]", "")
-end
-
-local topic = getLocalTopic()
-
-local function updateTopic()
-    topic = isGlobal and GLOBAL_TOPIC or getLocalTopic()
-end
-updateTopic()
 
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
 
@@ -69,7 +49,30 @@ local seen = {}
 local typingUntil = {}
 local billboards = {}
 local presence = {}
-local presenceSeenAt = {}
+local presenceSeen = {}
+
+local isGlobal = false
+
+local function getLocalTopic()
+    local job = game.JobId
+    if not job or job == "" then
+        return "hbfe-local-" .. tostring(game.PlaceId)
+    end
+    return "hbfe-local-" .. tostring(job):gsub("[^%w_%-]", "")
+end
+
+local currentTopic = getLocalTopic()
+
+local function updateTopic()
+    currentTopic = isGlobal and GLOBAL_TOPIC or getLocalTopic()
+end
+updateTopic()
+
+local LISTEN_TOPICS = GLOBAL_TOPIC .. "," .. getLocalTopic()
+
+local function currentChannel()
+    return isGlobal and "global" or "local"
+end
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -82,20 +85,20 @@ local function utf8Sub(str, maxChars)
     return str:sub(1, offset - 1)
 end
 
+local function addStroke(obj, thickness)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = WHITE
+    stroke.Thickness = thickness or 1.5
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Parent = obj
+    return stroke
+end
+
 local function addCorner(parent, radius)
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, radius)
     corner.Parent = parent
     return corner
-end
-
-local function addStroke(obj, thickness)
-    local stroke = Instance.new("UIStroke")
-    stroke.Thickness = thickness or 3
-    stroke.LineJoinMode = Enum.LineJoinMode.Round
-    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-    stroke.Parent = obj
-    return stroke
 end
 
 local function setClip(text)
@@ -111,6 +114,17 @@ local function isFriend(userId)
     return ok and res
 end
 
+local function note(t)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = "FE Chat GUI",
+            Text = tostring(t):sub(1, 180),
+            Duration = 6
+        })
+    end)
+end
+
+---------------------------------------------------------------- GUI
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "HerobrineFEChat"
 screenGui.ResetOnSpawn = false
@@ -118,189 +132,114 @@ screenGui.DisplayOrder = 997
 screenGui.Parent = playerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 240, 0, 200)
-frame.Position = UDim2.new(0, 10, 1, -320)
-frame.BackgroundColor3 = FRAME_BG
-frame.BackgroundTransparency = 0.3
+frame.Size = UDim2.new(0, 270, 0, 252)
+frame.Position = UDim2.new(0, 10, 0.5, -100)
+frame.BackgroundColor3 = PURPLE
+frame.BackgroundTransparency = 0.1
 frame.BorderSizePixel = 0
-frame.Parent = screenGui
 frame.Active = true
-Instance.new("UIDragDetector", frame)
+frame.Draggable = true
+frame.Parent = screenGui
+addStroke(frame, 1.5)
 
-local frameCorner = addCorner(frame, 8)
-
-local borderFrame = Instance.new("Frame")
-borderFrame.Size = frame.Size
-borderFrame.Position = frame.Position
-borderFrame.BackgroundTransparency = 1
-borderFrame.AnchorPoint = frame.AnchorPoint
-borderFrame.ZIndex = frame.ZIndex - 1
-borderFrame.Parent = screenGui
-
-local borderCorner = frameCorner:Clone()
-borderCorner.Parent = borderFrame
-
-local borderStroke = Instance.new("UIStroke")
-borderStroke.Thickness = 3
-borderStroke.LineJoinMode = Enum.LineJoinMode.Round
-borderStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-borderStroke.Parent = borderFrame
-
-frame:GetPropertyChangedSignal("Position"):Connect(function()
-    borderFrame.Position = frame.Position
-end)
-
-frame:GetPropertyChangedSignal("Size"):Connect(function()
-    borderFrame.Size = frame.Size
-end)
-
-frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
-    borderCorner.CornerRadius = frameCorner.CornerRadius
-end)
+local SCALE = 0.8
+local frameScale = Instance.new("UIScale")
+frameScale.Scale = SCALE
+frameScale.Parent = frame
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -129, 0, 28)
-title.Position = UDim2.new(0, 6, 0, 0)
+title.Size = UDim2.new(1, -160, 0, 24)
+title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "FE Chat GUI"
 title.TextColor3 = WHITE
 title.Font = Enum.Font.GothamBold
-title.TextSize = 18
+title.TextSize = 12
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextYAlignment = Enum.TextYAlignment.Center
 title.Parent = frame
 
-local textGradient = Instance.new("UIGradient", title)
-textGradient.Rotation = 90
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.new(0, 22, 0, 18)
+closeButton.Position = UDim2.new(1, -26, 0, 3)
+closeButton.BackgroundColor3 = PURPLE
+closeButton.BorderSizePixel = 0
+closeButton.Text = "X"
+closeButton.TextColor3 = WHITE
+closeButton.Font = Enum.Font.GothamBold
+closeButton.TextSize = 10
+closeButton.Parent = frame
+addStroke(closeButton)
 
-local function lerpColor(color1, color2, alpha)
-    return Color3.new(
-        color1.R + (color2.R - color1.R) * alpha,
-        color1.G + (color2.G - color1.G) * alpha,
-        color1.B + (color2.B - color1.B) * alpha
-    )
-end
+local hideButton = Instance.new("TextButton")
+hideButton.Size = UDim2.new(0, 22, 0, 18)
+hideButton.Position = UDim2.new(1, -52, 0, 3)
+hideButton.BackgroundColor3 = PURPLE
+hideButton.BorderSizePixel = 0
+hideButton.Text = "-"
+hideButton.TextColor3 = WHITE
+hideButton.Font = Enum.Font.GothamBold
+hideButton.TextSize = 10
+hideButton.Parent = frame
+addStroke(hideButton)
 
-local function animateTextGradient()
-    local steps = 60
-    local stepTime = 2 / steps
-    local white = Color3.fromRGB(255, 255, 255)
-    local black = Color3.fromRGB(0, 0, 0)
-
-    while true do
-        for _, pair in ipairs({ { white, black }, { black, white } }) do
-            local from, to = pair[1], pair[2]
-            for i = 0, steps do
-                local alpha = i / steps
-                textGradient.Color = ColorSequence.new({
-                    ColorSequenceKeypoint.new(0, lerpColor(from, to, alpha)),
-                    ColorSequenceKeypoint.new(1, lerpColor(to, from, alpha)),
-                })
-                task.wait(stepTime)
-            end
-        end
-    end
-end
-
-task.spawn(animateTextGradient)
-
-local minimizeBtn = Instance.new("TextButton")
-minimizeBtn.Size = UDim2.new(0, 20, 0, 20)
-minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
-minimizeBtn.BackgroundColor3 = COLOR_OFF
-minimizeBtn.BorderSizePixel = 0
-minimizeBtn.Text = "-"
-minimizeBtn.TextColor3 = WHITE
-minimizeBtn.TextSize = 14
-minimizeBtn.ZIndex = 2
-minimizeBtn.Parent = frame
-addCorner(minimizeBtn, 4)
-
-local lineModeBtn = Instance.new("TextButton")
-lineModeBtn.Size = UDim2.new(0, 20, 0, 20)
-lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
-lineModeBtn.BackgroundColor3 = COLOR_OFF
-lineModeBtn.BorderSizePixel = 0
-lineModeBtn.Text = "="
-lineModeBtn.TextColor3 = WHITE
-lineModeBtn.Font = Enum.Font.GothamBold
-lineModeBtn.TextSize = 12
-lineModeBtn.ZIndex = 2
-lineModeBtn.Parent = frame
-addCorner(lineModeBtn, 4)
+local friendsButton = Instance.new("TextButton")
+friendsButton.Size = UDim2.new(0, 50, 0, 18)
+friendsButton.Position = UDim2.new(1, -106, 0, 3)
+friendsButton.BackgroundColor3 = PURPLE
+friendsButton.BorderSizePixel = 0
+friendsButton.Text = "Executs"
+friendsButton.TextColor3 = WHITE
+friendsButton.Font = Enum.Font.GothamBold
+friendsButton.TextSize = 10
+friendsButton.Parent = frame
+addStroke(friendsButton)
 
 local serviceButton = Instance.new("TextButton")
-serviceButton.Size = UDim2.new(0, 20, 0, 20)
-serviceButton.Position = UDim2.new(1, -76, 0, 5)
-serviceButton.BackgroundColor3 = COLOR_OFF
+serviceButton.Size = UDim2.new(0, 50, 0, 18)
+serviceButton.Position = UDim2.new(1, -160, 0, 3)
+serviceButton.BackgroundColor3 = PURPLE
 serviceButton.BorderSizePixel = 0
-serviceButton.Text = "S"
+serviceButton.Text = "Service"
 serviceButton.TextColor3 = WHITE
 serviceButton.Font = Enum.Font.GothamBold
-serviceButton.TextSize = 12
-serviceButton.ZIndex = 2
+serviceButton.TextSize = 10
 serviceButton.Parent = frame
-addCorner(serviceButton, 4)
+addStroke(serviceButton)
 
-local executsButton = Instance.new("TextButton")
-executsButton.Size = UDim2.new(0, 20, 0, 20)
-executsButton.Position = UDim2.new(1, -101, 0, 5)
-executsButton.BackgroundColor3 = COLOR_OFF
-executsButton.BorderSizePixel = 0
-executsButton.Text = "E"
-executsButton.TextColor3 = WHITE
-executsButton.Font = Enum.Font.GothamBold
-executsButton.TextSize = 12
-executsButton.ZIndex = 2
-executsButton.Parent = frame
-addCorner(executsButton, 4)
+local counter = Instance.new("TextLabel")
+counter.Size = UDim2.new(0, 40, 0, 40)
+counter.Position = UDim2.new(1, 4, 0, 0)
+counter.BackgroundColor3 = PURPLE
+counter.BorderSizePixel = 0
+counter.Text = "UVD"
+counter.TextColor3 = WHITE
+counter.Font = Enum.Font.GothamBold
+counter.TextSize = 13
+counter.Parent = frame
+addStroke(counter)
 
-local modeButton = Instance.new("TextButton")
-modeButton.Size = UDim2.new(0, 20, 0, 20)
-modeButton.Position = UDim2.new(1, -126, 0, 5)
-modeButton.BackgroundColor3 = COLOR_OFF
-modeButton.BorderSizePixel = 0
-modeButton.Text = "M"
-modeButton.TextColor3 = WHITE
-modeButton.Font = Enum.Font.GothamBold
-modeButton.TextSize = 12
-modeButton.ZIndex = 2
-modeButton.Parent = frame
-addCorner(modeButton, 4)
+local function createLog()
+    local log = Instance.new("ScrollingFrame")
+    log.Size = UDim2.new(1, -12, 0, 120)
+    log.Position = UDim2.new(0, 6, 0, 28)
+    log.BackgroundTransparency = 1
+    log.BorderSizePixel = 0
+    log.ScrollBarThickness = 4
+    log.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    log.CanvasSize = UDim2.new(0, 0, 0, 0)
+    log.Parent = frame
 
-local invisibleExpandBtn = Instance.new("TextButton")
-invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
-invisibleExpandBtn.Position = UDim2.new(0, 0, 0, 0)
-invisibleExpandBtn.BackgroundTransparency = 1
-invisibleExpandBtn.Text = ""
-invisibleExpandBtn.TextTransparency = 1
-invisibleExpandBtn.Visible = false
-invisibleExpandBtn.Parent = frame
+    local logLayout = Instance.new("UIListLayout")
+    logLayout.Padding = UDim.new(0, 2)
+    logLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    logLayout.Parent = log
 
-local logBox = Instance.new("Frame")
-logBox.Size = UDim2.new(1, -12, 0, 110)
-logBox.Position = UDim2.new(0, 6, 0, 30)
-logBox.BackgroundColor3 = FRAME_BG
-logBox.BackgroundTransparency = 0.5
-logBox.BorderSizePixel = 0
-logBox.Parent = frame
-addCorner(logBox, 6)
-addStroke(logBox, 1.5)
+    return log
+end
 
-local log = Instance.new("ScrollingFrame")
-log.Size = UDim2.new(1, -6, 1, -6)
-log.Position = UDim2.new(0, 3, 0, 3)
-log.BackgroundTransparency = 1
-log.BorderSizePixel = 0
-log.ScrollBarThickness = 4
-log.AutomaticCanvasSize = Enum.AutomaticSize.Y
-log.CanvasSize = UDim2.new(0, 0, 0, 0)
-log.Parent = logBox
-
-local logLayout = Instance.new("UIListLayout")
-logLayout.Padding = UDim.new(0, 2)
-logLayout.SortOrder = Enum.SortOrder.LayoutOrder
-logLayout.Parent = log
+local logs = {global = createLog(), ["local"] = createLog()}
+logs.global.Visible = isGlobal
+logs["local"].Visible = not isGlobal
 
 local typingLabel = Instance.new("TextLabel")
 typingLabel.Name = "TypingLine"
@@ -312,44 +251,57 @@ typingLabel.Text = ""
 typingLabel.Visible = false
 typingLabel.TextColor3 = Color3.fromRGB(200, 180, 230)
 typingLabel.Font = Enum.Font.GothamMedium
-typingLabel.TextSize = 12
+typingLabel.TextSize = 14
 typingLabel.TextWrapped = true
 typingLabel.TextXAlignment = Enum.TextXAlignment.Left
 typingLabel.LayoutOrder = 1000000000
-typingLabel.Parent = log
+typingLabel.Parent = logs[currentChannel()]
 
 local inputBox = Instance.new("TextBox")
-inputBox.Size = UDim2.new(1, -74, 0, 24)
-inputBox.Position = UDim2.new(0, 6, 0, 144)
-inputBox.BackgroundColor3 = INPUT_BG
+inputBox.Size = UDim2.new(1, -72, 0, 24)
+inputBox.Position = UDim2.new(0, 6, 0, 152)
+inputBox.BackgroundColor3 = PURPLE
 inputBox.BorderSizePixel = 0
 inputBox.PlaceholderText = "Message..."
 inputBox.PlaceholderColor3 = Color3.fromRGB(190, 190, 190)
 inputBox.Text = ""
 inputBox.TextColor3 = WHITE
-inputBox.Font = Enum.Font.Code
+inputBox.Font = Enum.Font.Gotham
 inputBox.TextSize = 14
 inputBox.TextXAlignment = Enum.TextXAlignment.Left
 inputBox.ClearTextOnFocus = false
 inputBox.Parent = frame
-addCorner(inputBox, 6)
+addStroke(inputBox)
 
 local sendButton = Instance.new("TextButton")
 sendButton.Size = UDim2.new(0, 56, 0, 24)
-sendButton.Position = UDim2.new(1, -62, 0, 144)
-sendButton.BackgroundColor3 = COLOR_OFF
+sendButton.Position = UDim2.new(1, -62, 0, 152)
+sendButton.BackgroundColor3 = PURPLE
 sendButton.BorderSizePixel = 0
 sendButton.Text = "SEND"
 sendButton.TextColor3 = WHITE
-sendButton.Font = Enum.Font.Sarpanch
-sendButton.TextSize = 16
+sendButton.Font = Enum.Font.GothamBold
+sendButton.TextSize = 10
 sendButton.Parent = frame
-addCorner(sendButton, 6)
+addStroke(sendButton)
+
+local modeButton = Instance.new("TextButton")
+modeButton.Size = UDim2.new(1, -12, 0, 22)
+modeButton.Position = UDim2.new(0, 6, 0, 180)
+modeButton.BackgroundColor3 = PURPLE
+modeButton.BorderSizePixel = 0
+modeButton.Text = "Mode: This Server"
+modeButton.TextColor3 = WHITE
+modeButton.Font = Enum.Font.GothamBold
+modeButton.TextSize = 11
+modeButton.Parent = frame
+addStroke(modeButton)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -12, 0, 20)
-statusLabel.Position = UDim2.new(0, 6, 0, 172)
+statusLabel.Size = UDim2.new(1, -12, 0, 22)
+statusLabel.Position = UDim2.new(0, 6, 0, 206)
 statusLabel.BackgroundTransparency = 1
+statusLabel.RichText = true
 statusLabel.Text = "Connecting..."
 statusLabel.TextColor3 = WHITE
 statusLabel.Font = Enum.Font.Gotham
@@ -359,10 +311,9 @@ statusLabel.TextWrapped = true
 statusLabel.Parent = frame
 
 local servicePanel = Instance.new("ScrollingFrame")
-servicePanel.Size = UDim2.new(1, -12, 0, 110)
-servicePanel.Position = UDim2.new(0, 6, 0, 30)
-servicePanel.BackgroundColor3 = FRAME_BG
-servicePanel.BackgroundTransparency = 0.1
+servicePanel.Size = UDim2.new(1, -12, 0, 120)
+servicePanel.Position = UDim2.new(0, 6, 0, 28)
+servicePanel.BackgroundColor3 = PURPLE
 servicePanel.BorderSizePixel = 0
 servicePanel.ScrollBarThickness = 4
 servicePanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -370,7 +321,7 @@ servicePanel.CanvasSize = UDim2.new(0, 0, 0, 0)
 servicePanel.Visible = false
 servicePanel.ZIndex = 5
 servicePanel.Parent = frame
-addCorner(servicePanel, 6)
+addStroke(servicePanel)
 
 local panelLayout = Instance.new("UIListLayout")
 panelLayout.Padding = UDim.new(0, 4)
@@ -380,7 +331,7 @@ panelLayout.Parent = servicePanel
 local panelTitle = Instance.new("TextLabel")
 panelTitle.Size = UDim2.new(1, -8, 0, 16)
 panelTitle.BackgroundTransparency = 1
-panelTitle.Text = "Select service:"
+panelTitle.Text = "Select service (tap to toggle):"
 panelTitle.TextColor3 = WHITE
 panelTitle.Font = Enum.Font.GothamBold
 panelTitle.TextSize = 10
@@ -389,128 +340,190 @@ panelTitle.LayoutOrder = 0
 panelTitle.ZIndex = 6
 panelTitle.Parent = servicePanel
 
-local executsPanel = Instance.new("ScrollingFrame")
-executsPanel.Size = UDim2.new(1, -12, 0, 110)
-executsPanel.Position = UDim2.new(0, 6, 0, 30)
-executsPanel.BackgroundColor3 = FRAME_BG
-executsPanel.BackgroundTransparency = 0.1
-executsPanel.BorderSizePixel = 0
-executsPanel.ScrollBarThickness = 4
-executsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
-executsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
-executsPanel.Visible = false
-executsPanel.ZIndex = 5
-executsPanel.Parent = frame
-addCorner(executsPanel, 6)
+local friendsPanel = Instance.new("ScrollingFrame")
+friendsPanel.Size = UDim2.new(1, -12, 0, 120)
+friendsPanel.Position = UDim2.new(0, 6, 0, 28)
+friendsPanel.BackgroundColor3 = PURPLE
+friendsPanel.BorderSizePixel = 0
+friendsPanel.ScrollBarThickness = 4
+friendsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+friendsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
+friendsPanel.Visible = false
+friendsPanel.ZIndex = 5
+friendsPanel.Parent = frame
+addStroke(friendsPanel)
 
-local executsLayout = Instance.new("UIListLayout")
-executsLayout.Padding = UDim.new(0, 3)
-executsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-executsLayout.Parent = executsPanel
+local friendsLayout = Instance.new("UIListLayout")
+friendsLayout.Padding = UDim.new(0, 3)
+friendsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+friendsLayout.Parent = friendsPanel
 
-local executsTitle = Instance.new("TextLabel")
-executsTitle.Size = UDim2.new(1, -8, 0, 16)
-executsTitle.BackgroundTransparency = 1
-executsTitle.Text = "Online with script:"
-executsTitle.TextColor3 = WHITE
-executsTitle.Font = Enum.Font.GothamBold
-executsTitle.TextSize = 10
-executsTitle.TextXAlignment = Enum.TextXAlignment.Left
-executsTitle.LayoutOrder = 0
-executsTitle.ZIndex = 6
-executsTitle.Parent = executsPanel
+local friendsTitle = Instance.new("TextLabel")
+friendsTitle.Size = UDim2.new(1, -8, 0, 16)
+friendsTitle.BackgroundTransparency = 1
+friendsTitle.Text = "Online with script:"
+friendsTitle.TextColor3 = WHITE
+friendsTitle.Font = Enum.Font.GothamBold
+friendsTitle.TextSize = 10
+friendsTitle.TextXAlignment = Enum.TextXAlignment.Left
+friendsTitle.LayoutOrder = 0
+friendsTitle.ZIndex = 6
+friendsTitle.Parent = friendsPanel
 
-local unreadBadge = Instance.new("Frame")
-unreadBadge.Size = UDim2.new(0, 16, 0, 16)
-unreadBadge.Position = UDim2.new(1, -18, 1, -18)
-unreadBadge.BackgroundColor3 = COLOR_ON
-unreadBadge.BorderSizePixel = 0
-unreadBadge.Visible = false
-unreadBadge.ZIndex = 10
-unreadBadge.Parent = frame
-addCorner(unreadBadge, 8)
+local iconButton = Instance.new("TextButton")
+iconButton.Size = UDim2.new(0, 50, 0, 50)
+iconButton.Position = frame.Position
+iconButton.BackgroundColor3 = PURPLE
+iconButton.BorderSizePixel = 0
+iconButton.Text = "HB"
+iconButton.TextColor3 = WHITE
+iconButton.Font = Enum.Font.GothamBold
+iconButton.TextSize = 18
+iconButton.Active = true
+iconButton.Visible = false
+iconButton.Parent = screenGui
+addStroke(iconButton)
 
-local unreadLabel = Instance.new("TextLabel")
-unreadLabel.Size = UDim2.new(1, 0, 1, 0)
-unreadLabel.BackgroundTransparency = 1
-unreadLabel.Text = "0"
-unreadLabel.TextColor3 = WHITE
-unreadLabel.Font = Enum.Font.GothamBold
-unreadLabel.TextSize = 10
-unreadLabel.ZIndex = 11
-unreadLabel.Parent = unreadBadge
+local iconScale = Instance.new("UIScale")
+iconScale.Scale = SCALE
+iconScale.Parent = iconButton
 
-local notifyStack = Instance.new("Frame")
-notifyStack.Name = "NotifyStack"
-notifyStack.Size = UDim2.new(1, -12, 0, 20)
-notifyStack.Position = UDim2.new(0, 6, 0, 172)
-notifyStack.BackgroundTransparency = 1
-notifyStack.Parent = frame
-notifyStack.ZIndex = 20
+local iconImage = Instance.new("ImageLabel")
+iconImage.Size = UDim2.new(1, 0, 1, 0)
+iconImage.BackgroundTransparency = 1
+iconImage.Image = ICON_IMAGE
+iconImage.ScaleType = Enum.ScaleType.Crop
+iconImage.Parent = iconButton
 
-local notifyLayout = Instance.new("UIListLayout")
-notifyLayout.Padding = UDim.new(0, 2)
-notifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-notifyLayout.Parent = notifyStack
+local unread = {global = 0, ["local"] = 0}
+local badge = Instance.new("TextLabel")
+badge.Size = UDim2.new(0, 20, 0, 20)
+badge.AnchorPoint = Vector2.new(0.5, 0.5)
+badge.Position = UDim2.new(1, 0, 0, 0)
+badge.BackgroundColor3 = Color3.fromRGB(220, 40, 60)
+badge.BorderSizePixel = 0
+badge.Text = "0"
+badge.TextColor3 = WHITE
+badge.Font = Enum.Font.GothamBold
+badge.TextSize = 11
+badge.Visible = false
+badge.ZIndex = 10
+badge.Parent = iconButton
 
-local hiddenNotifyStack = Instance.new("Frame")
-hiddenNotifyStack.Name = "HiddenNotifyStack"
-hiddenNotifyStack.Size = UDim2.new(1, 0, 1, 0)
-hiddenNotifyStack.Position = UDim2.new(0, 0, 0, 0)
-hiddenNotifyStack.BackgroundTransparency = 1
-hiddenNotifyStack.Parent = frame
-hiddenNotifyStack.ZIndex = 20
+local badgeCorner = Instance.new("UICorner")
+badgeCorner.CornerRadius = UDim.new(1, 0)
+badgeCorner.Parent = badge
 
-local hiddenNotifyLayout = Instance.new("UIListLayout")
-hiddenNotifyLayout.Padding = UDim.new(0, 2)
-hiddenNotifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-hiddenNotifyLayout.Parent = hiddenNotifyStack
-
-local unreadCount = 0
-local isMinimized = false
-local isLineMode = false
-local currentPanel = nil
-
-local function updateUnreadBadge()
-    if unreadCount <= 0 then
-        unreadBadge.Visible = false
-        return
-    end
-    unreadBadge.Visible = true
-    local digits = #tostring(unreadCount)
-    local w = 16 + math.max(0, digits - 1) * 6
-    unreadBadge.Size = UDim2.new(0, w, 0, 16)
-    unreadBadge.Position = UDim2.new(1, -w - 2, 1, -18)
-    unreadLabel.Text = tostring(unreadCount)
+local function formatCount(n)
+    return n > 99 and "99+" or tostring(n)
 end
 
-local notifyCounter = 0
-local function addNotify(text, color, onHidden)
-    local stack = onHidden and hiddenNotifyStack or notifyStack
-    notifyCounter = notifyCounter + 1
+local function updateBadge()
+    local total = unread.global + unread["local"]
+    badge.Visible = total > 0
+    badge.Text = formatCount(total)
+
+    local other = unread[isGlobal and "local" or "global"]
+    counter.Text = other > 0 and formatCount(other) or "UVD"
+    counter.BackgroundColor3 = other > 0 and Color3.fromRGB(220, 40, 60) or PURPLE
+end
+
+local toast = Instance.new("TextLabel")
+toast.Size = UDim2.new(0, 180, 0, 56)
+toast.BackgroundColor3 = PURPLE
+toast.BackgroundTransparency = 0.1
+toast.BorderSizePixel = 0
+toast.TextColor3 = WHITE
+toast.Font = Enum.Font.Gotham
+toast.TextSize = 14
+toast.TextWrapped = true
+toast.TextXAlignment = Enum.TextXAlignment.Left
+toast.TextYAlignment = Enum.TextYAlignment.Center
+toast.Visible = false
+toast.ZIndex = 20
+toast.Parent = screenGui
+addStroke(toast)
+
+local toastScale = Instance.new("UIScale")
+toastScale.Scale = SCALE
+toastScale.Parent = toast
+
+local toastPad = Instance.new("UIPadding")
+toastPad.PaddingLeft = UDim.new(0, 6)
+toastPad.PaddingRight = UDim.new(0, 6)
+toastPad.Parent = toast
+
+local toastToken = 0
+local function showToast(text)
+    local p = iconButton.Position
+    local xOff = (p.X.Scale > 0.5) and -150 or 46
+    toast.Position = UDim2.new(p.X.Scale, p.X.Offset + xOff, p.Y.Scale, p.Y.Offset + 3)
+    toast.Text = text
+    toast.Visible = true
+    toastToken = toastToken + 1
+    local my = toastToken
+    task.delay(TOAST_TIME, function()
+        if toastToken == my then toast.Visible = false end
+    end)
+end
+
+local hiddenStack = Instance.new("Frame")
+hiddenStack.Name = "HiddenNotifyStack"
+hiddenStack.Size = UDim2.new(0, 200, 0, 1)
+hiddenStack.AnchorPoint = Vector2.new(0, 1)
+hiddenStack.Position = UDim2.new(0, 0, 0, -4)
+hiddenStack.BackgroundTransparency = 1
+hiddenStack.ZIndex = 21
+hiddenStack.Parent = iconButton
+
+local hiddenStackLayout = Instance.new("UIListLayout")
+hiddenStackLayout.Padding = UDim.new(0, 2)
+hiddenStackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+hiddenStackLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+hiddenStackLayout.Parent = hiddenStack
+
+local hiddenCounter = 0
+local function addHiddenNotify(text, color)
+    hiddenCounter = hiddenCounter + 1
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -8, 0, 0)
+    lbl.Size = UDim2.new(1, 0, 0, 0)
     lbl.AutomaticSize = Enum.AutomaticSize.Y
-    lbl.BackgroundTransparency = 1
+    lbl.BackgroundColor3 = DARK
+    lbl.BackgroundTransparency = 0.2
+    lbl.BorderSizePixel = 0
     lbl.Text = text
-    lbl.TextColor3 = color or WHITE
+    lbl.TextColor3 = color
     lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 11
+    lbl.TextSize = 12
     lbl.TextWrapped = true
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.LayoutOrder = notifyCounter
-    lbl.ZIndex = 21
-    lbl.Parent = stack
+    lbl.LayoutOrder = hiddenCounter
+    lbl.ZIndex = 22
+    lbl.Parent = hiddenStack
+    addCorner(lbl, 6)
+    addStroke(lbl, 1.5)
 
-    task.delay(6, function()
-        if lbl.Parent then
-            lbl:Destroy()
-        end
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 4)
+    pad.PaddingRight = UDim.new(0, 4)
+    pad.Parent = lbl
+
+    task.delay(TOAST_TIME, function()
+        if lbl.Parent then lbl:Destroy() end
     end)
 end
 
 local lineCount = 0
-local function addLine(text, color)
+local function scrollDown(log)
+    task.defer(function()
+        if log.Parent then
+            log.CanvasPosition = Vector2.new(0, log.AbsoluteCanvasSize.Y)
+        end
+    end)
+end
+
+local function addLine(channel, text, color)
+    local log = logs[channel]
     lineCount = lineCount + 1
     local label = Instance.new("TextLabel")
     label.Size = UDim2.new(1, -6, 0, 0)
@@ -520,7 +533,7 @@ local function addLine(text, color)
     label.Text = text
     label.TextColor3 = color or WHITE
     label.Font = Enum.Font.Gotham
-    label.TextSize = 12
+    label.TextSize = 14
     label.TextWrapped = true
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.LayoutOrder = lineCount
@@ -529,20 +542,19 @@ local function addLine(text, color)
     local children = log:GetChildren()
     local labels = {}
     for _, child in ipairs(children) do
-        if child:IsA("TextLabel") and child ~= typingLabel then table.insert(labels, child) end
+        if child:IsA("TextLabel") and child ~= typingLabel then
+            table.insert(labels, child)
+        end
     end
     if #labels > MAX_LINES then
         table.sort(labels, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
         labels[1]:Destroy()
     end
 
-    task.defer(function()
-        if log.Parent then
-            log.CanvasPosition = Vector2.new(0, log.AbsoluteCanvasSize.Y)
-        end
-    end)
+    scrollDown(log)
 end
 
+---------------------------------------------------------------- typing + bubbles
 local function removeBillboard(userId)
     local bb = billboards[userId]
     if bb then
@@ -560,29 +572,26 @@ local function showBillboard(plr)
     local bb = Instance.new("BillboardGui")
     bb.Name = "HerobrineTyping"
     bb.Adornee = head
-    bb.Size = UDim2.new(0, 110, 0, 22)
+    bb.Size = UDim2.new(0, 90, 0, 19)
     bb.StudsOffset = Vector3.new(0, 2.6, 0)
     bb.AlwaysOnTop = true
     bb.Parent = screenGui
 
-    local bg = Instance.new("Frame")
-    bg.Size = UDim2.new(1, 0, 1, 0)
-    bg.BackgroundColor3 = FRAME_BG
-    bg.BackgroundTransparency = 0.2
-    bg.BorderSizePixel = 0
-    bg.Parent = bb
-    addCorner(bg, 10)
-    addStroke(bg, 3)
-
     local text = Instance.new("TextLabel")
     text.Size = UDim2.new(1, 0, 1, 0)
-    text.BackgroundTransparency = 1
+    text.BackgroundColor3 = PURPLE
+    text.BackgroundTransparency = 0.2
     text.BorderSizePixel = 0
     text.Text = "typing..."
     text.TextColor3 = WHITE
     text.Font = Enum.Font.GothamBold
     text.TextSize = 13
-    text.Parent = bg
+    text.Parent = bb
+    addStroke(text)
+
+    local typingCorner = Instance.new("UICorner")
+    typingCorner.CornerRadius = UDim.new(0, 10)
+    typingCorner.Parent = text
 
     billboards[plr.UserId] = bb
 end
@@ -637,7 +646,7 @@ local function showBubble(plr, text)
 
     local bg = Instance.new("Frame")
     bg.Size = UDim2.new(1, 0, 1, 0)
-    bg.BackgroundColor3 = FRAME_BG
+    bg.BackgroundColor3 = PURPLE
     bg.BackgroundTransparency = 0.15
     bg.BorderSizePixel = 0
     bg.Parent = bb
@@ -677,13 +686,15 @@ end
 local function refreshTyping()
     local now = os.clock()
     local names = {}
-    for userId, expire in pairs(typingUntil) do
+    for userId, info in pairs(typingUntil) do
         local plr = Players:GetPlayerByUserId(userId)
-        if plr and expire > now then
+        if plr and info.expire > now and info.channel == currentChannel() then
             table.insert(names, plr.DisplayName)
             showBillboard(plr)
         else
-            typingUntil[userId] = nil
+            if not plr or info.expire <= now then
+                typingUntil[userId] = nil
+            end
             removeBillboard(userId)
         end
     end
@@ -707,11 +718,7 @@ local function refreshTyping()
     end
 
     if typingLabel.Text ~= before and typingLabel.Visible then
-        task.defer(function()
-            if log.Parent then
-                log.CanvasPosition = Vector2.new(0, log.AbsoluteCanvasSize.Y)
-            end
-        end)
+        scrollDown(logs[currentChannel()])
     end
 end
 
@@ -722,6 +729,80 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- Executs list
+local function refreshFriendsList()
+    for _, child in ipairs(friendsPanel:GetChildren()) do
+        if child:IsA("TextButton") or (child:IsA("TextLabel") and child ~= friendsTitle) then
+            child:Destroy()
+        end
+    end
+
+    local now = os.clock()
+    local list = {}
+
+    for userId, info in pairs(presence) do
+        if userId == player.UserId then continue end
+
+        if now - info.lastSeen <= PRESENCE_EXPIRE then
+            table.insert(list, {userId = userId, info = info})
+        else
+            presence[userId] = nil
+        end
+    end
+
+    table.sort(list, function(a, b)
+        return (a.info.displayName or "") < (b.info.displayName or "")
+    end)
+
+    if #list == 0 then
+        local empty = Instance.new("TextLabel")
+        empty.Size = UDim2.new(1, -8, 0, 18)
+        empty.BackgroundTransparency = 1
+        empty.Text = "Nobody online right now"
+        empty.TextColor3 = Color3.fromRGB(180, 180, 180)
+        empty.Font = Enum.Font.Gotham
+        empty.TextSize = 11
+        empty.TextXAlignment = Enum.TextXAlignment.Left
+        empty.LayoutOrder = 1
+        empty.ZIndex = 6
+        empty.Parent = friendsPanel
+        return
+    end
+
+    for i, entry in ipairs(list) do
+        local info = entry.info
+        local isSameServer = tostring(info.jobId) == tostring(game.JobId)
+
+        local row = Instance.new("TextLabel")
+        row.Size = UDim2.new(1, -8, 0, 0)
+        row.AutomaticSize = Enum.AutomaticSize.Y
+        row.BackgroundColor3 = PURPLE
+        row.BackgroundTransparency = isSameServer and 0.55 or 0.25
+        row.BorderSizePixel = 0
+        row.Text = string.format("%s\nPlace: %s%s",
+            info.displayName or "?",
+            tostring(info.placeId or "?"),
+            isSameServer and "  (you are here)" or "")
+        row.TextColor3 = WHITE
+        row.Font = Enum.Font.Gotham
+        row.TextSize = 11
+        row.TextWrapped = true
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.LayoutOrder = i
+        row.ZIndex = 6
+        row.Parent = friendsPanel
+        addStroke(row)
+
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 6)
+        pad.PaddingRight = UDim.new(0, 4)
+        pad.PaddingTop = UDim.new(0, 3)
+        pad.PaddingBottom = UDim.new(0, 3)
+        pad.Parent = row
+    end
+end
+
+---------------------------------------------------------------- transport
 local connected = {}
 
 local function updateStatus()
@@ -739,15 +820,18 @@ local function updateStatus()
         end
     end
 
-    local mode = isGlobal and "[All Servers] " or "[This Server] "
+    local modeText = isGlobal and "[All Servers] " or "[This Server] "
     local modeColor = isGlobal and COLOR_MODE_GLOBAL or COLOR_MODE_LOCAL
+    local r = math.floor(modeColor.R * 255)
+    local g = math.floor(modeColor.G * 255)
+    local b = math.floor(modeColor.B * 255)
 
-    statusLabel.RichText = true
-    statusLabel.Text = string.format(
-        '<font color="rgb(%d,%d,%d)">%s</font>Relays %d/%d: %s',
-        math.floor(modeColor.R * 255), math.floor(modeColor.G * 255), math.floor(modeColor.B * 255),
-        mode, okCount, enabledCount, table.concat(parts, ", ")
-    )
+    if not httpRequest and not hasWebSocket then
+        statusLabel.Text = string.format('<font color="rgb(%d,%d,%d)">%s</font>No request/WebSocket support.', r, g, b, modeText)
+    else
+        statusLabel.Text = string.format('<font color="rgb(%d,%d,%d)">%s</font>Relays %d/%d: %s',
+            r, g, b, modeText, okCount, enabledCount, table.concat(parts, ", "))
+    end
 end
 
 local function setConnected(relay, value)
@@ -769,7 +853,7 @@ end
 for i, relay in ipairs(RELAYS) do
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(1, -8, 0, 26)
-    btn.BackgroundColor3 = COLOR_OFF
+    btn.BackgroundColor3 = PURPLE
     btn.BorderSizePixel = 0
     btn.Font = Enum.Font.Gotham
     btn.TextSize = 11
@@ -777,7 +861,7 @@ for i, relay in ipairs(RELAYS) do
     btn.LayoutOrder = i
     btn.ZIndex = 6
     btn.Parent = servicePanel
-    addCorner(btn, 6)
+    addStroke(btn)
     relay.button = btn
 
     btn.Activated:Connect(function()
@@ -793,224 +877,22 @@ for i, relay in ipairs(RELAYS) do
 end
 refreshServiceButtons()
 
-local function closeDetail()
-    local d = screenGui:FindFirstChild("HBPlayerDetail")
-    if d then d:Destroy() end
-end
+serviceButton.Activated:Connect(function()
+    friendsPanel.Visible = false
+    servicePanel.Visible = not servicePanel.Visible
+end)
 
-local function joinServer(info)
-    local placeId = tonumber(info and info.placeId)
-    local jobId = tostring((info and info.jobId) or "")
-    if not placeId or jobId == "" or jobId == "unknown" then
-        addLine("[System] Can't join: server id missing", Color3.fromRGB(255, 180, 120))
-        return
+friendsButton.Activated:Connect(function()
+    servicePanel.Visible = false
+    friendsPanel.Visible = not friendsPanel.Visible
+    if friendsPanel.Visible then
+        refreshFriendsList()
     end
-    if placeId == game.PlaceId and jobId == tostring(game.JobId) then
-        addLine("[System] You are already here", Color3.fromRGB(255, 180, 120))
-        return
-    end
-    addLine("[System] Joining " .. tostring(info.name or "player") .. "...", Color3.fromRGB(180, 255, 180))
-    local ok = pcall(function()
-        TeleportService:TeleportToPlaceInstance(placeId, jobId, player)
-    end)
-    if not ok then
-        addLine("[System] Teleport failed", Color3.fromRGB(255, 120, 120))
-    end
-end
+end)
 
-local function openDetail(userId, info)
-    closeDetail()
-    local win = Instance.new("Frame")
-    win.Name = "HBPlayerDetail"
-    win.Size = UDim2.new(0, 260, 0, 150)
-    win.AnchorPoint = Vector2.new(0.5, 0.5)
-    win.Position = UDim2.new(0.5, 0, 0.6, 0)
-    win.BackgroundColor3 = FRAME_BG
-    win.BackgroundTransparency = 0.1
-    win.BorderSizePixel = 0
-    win.Active = true
-    win.Parent = screenGui
-    Instance.new("UIDragDetector", win)
-    addCorner(win, 8)
-    addStroke(win, 3)
-
-    local close = Instance.new("TextButton")
-    close.Size = UDim2.new(0, 20, 0, 20)
-    close.Position = UDim2.new(1, -26, 0, 5)
-    close.BackgroundColor3 = COLOR_OFF
-    close.BorderSizePixel = 0
-    close.Text = "-"
-    close.TextColor3 = WHITE
-    close.Font = Enum.Font.GothamBold
-    close.TextSize = 12
-    close.Parent = win
-    addCorner(close, 4)
-    close.Activated:Connect(closeDetail)
-
-    local nameLbl = Instance.new("TextLabel")
-    nameLbl.Size = UDim2.new(1, -40, 0, 22)
-    nameLbl.Position = UDim2.new(0, 8, 0, 6)
-    nameLbl.BackgroundTransparency = 1
-    nameLbl.Text = "@" .. tostring(info.name or "?")
-    nameLbl.TextColor3 = WHITE
-    nameLbl.Font = Enum.Font.GothamBold
-    nameLbl.TextSize = 14
-    nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-    nameLbl.Parent = win
-
-    local idBox = Instance.new("TextLabel")
-    idBox.Size = UDim2.new(1, -16, 0, 44)
-    idBox.Position = UDim2.new(0, 8, 0, 32)
-    idBox.BackgroundColor3 = INPUT_BG
-    idBox.BorderSizePixel = 0
-    idBox.Text = tostring(info.jobId or "unknown")
-    idBox.TextColor3 = WHITE
-    idBox.Font = Enum.Font.Code
-    idBox.TextSize = 11
-    idBox.TextWrapped = true
-    idBox.Parent = win
-    addCorner(idBox, 6)
-    addStroke(idBox, 1.5)
-
-    local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
-
-    local copyBtn = Instance.new("TextButton")
-    copyBtn.Size = UDim2.new(0, 120, 0, 28)
-    copyBtn.Position = UDim2.new(0, 8, 1, -36)
-    copyBtn.BackgroundColor3 = COLOR_COPY
-    copyBtn.BorderSizePixel = 0
-    copyBtn.Text = "Copy server id"
-    copyBtn.TextColor3 = WHITE
-    copyBtn.Font = Enum.Font.GothamBold
-    copyBtn.TextSize = 11
-    copyBtn.Parent = win
-    addCorner(copyBtn, 6)
-    copyBtn.Activated:Connect(function()
-        local ok = setClip(info.jobId or "")
-        copyBtn.Text = ok and "Copied!" or "No clipboard"
-        task.delay(1.2, function()
-            if copyBtn.Parent then copyBtn.Text = "Copy server id" end
-        end)
-    end)
-
-    local joinBtn = Instance.new("TextButton")
-    joinBtn.Size = UDim2.new(0, 100, 0, 28)
-    joinBtn.Position = UDim2.new(1, -108, 1, -36)
-    joinBtn.BackgroundColor3 = same and Color3.fromRGB(70, 70, 90) or COLOR_JOIN
-    joinBtn.BorderSizePixel = 0
-    joinBtn.Text = same and "Here" or "Join"
-    joinBtn.TextColor3 = WHITE
-    joinBtn.Font = Enum.Font.GothamBold
-    joinBtn.TextSize = 12
-    joinBtn.Parent = win
-    addCorner(joinBtn, 6)
-    joinBtn.Activated:Connect(function()
-        joinServer(info)
-    end)
-end
-
-local function refreshExecuts()
-    for _, child in ipairs(executsPanel:GetChildren()) do
-        if child:IsA("TextButton") or (child:IsA("TextLabel") and child ~= executsTitle) then
-            child:Destroy()
-        end
-    end
-
-    local now = os.clock()
-    local list = {}
-    for userId, info in pairs(presence) do
-        if userId ~= player.UserId and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
-            table.insert(list, {userId = userId, info = info})
-        end
-    end
-    table.sort(list, function(a, b)
-        local as = tostring(a.info.placeId or "") .. tostring(a.info.jobId or "")
-        local bs = tostring(b.info.placeId or "") .. tostring(b.info.jobId or "")
-        if as ~= bs then return as < bs end
-        return tostring(a.info.name or ""):lower() < tostring(b.info.name or ""):lower()
-    end)
-
-    if #list == 0 then
-        local empty = Instance.new("TextLabel")
-        empty.Size = UDim2.new(1, -8, 0, 18)
-        empty.BackgroundTransparency = 1
-        empty.Text = "Nobody online right now"
-        empty.TextColor3 = Color3.fromRGB(180, 180, 180)
-        empty.Font = Enum.Font.Gotham
-        empty.TextSize = 11
-        empty.TextXAlignment = Enum.TextXAlignment.Left
-        empty.LayoutOrder = 1
-        empty.ZIndex = 6
-        empty.Parent = executsPanel
-        return
-    end
-
-    for i, entry in ipairs(list) do
-        local info = entry.info
-        local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
-        local row = Instance.new("TextButton")
-        row.Size = UDim2.new(1, -8, 0, 38)
-        row.BackgroundColor3 = COLOR_OFF
-        row.BackgroundTransparency = same and 0.55 or 0.25
-        row.BorderSizePixel = 0
-        row.Text = ""
-        row.LayoutOrder = i
-        row.ZIndex = 6
-        row.Parent = executsPanel
-        addCorner(row, 6)
-        addStroke(row, 1.5)
-
-        local nLbl = Instance.new("TextLabel")
-        nLbl.Size = UDim2.new(1, -12, 0, 18)
-        nLbl.Position = UDim2.new(0, 6, 0, 3)
-        nLbl.BackgroundTransparency = 1
-        nLbl.Text = tostring(info.name or "?") .. (same and "  (same server)" or "")
-        nLbl.TextColor3 = WHITE
-        nLbl.Font = Enum.Font.GothamBold
-        nLbl.TextSize = 12
-        nLbl.TextXAlignment = Enum.TextXAlignment.Left
-        nLbl.ZIndex = 7
-        nLbl.Parent = row
-
-        local jLbl = Instance.new("TextLabel")
-        jLbl.Size = UDim2.new(1, -12, 0, 14)
-        jLbl.Position = UDim2.new(0, 6, 0, 20)
-        jLbl.BackgroundTransparency = 1
-        jLbl.Text = tostring(info.jobId or "unknown")
-        jLbl.TextColor3 = Color3.fromRGB(180, 180, 180)
-        jLbl.Font = Enum.Font.Code
-        jLbl.TextSize = 10
-        jLbl.TextXAlignment = Enum.TextXAlignment.Left
-        jLbl.TextTruncate = Enum.TextTruncate.AtEnd
-        jLbl.ZIndex = 7
-        jLbl.Parent = row
-
-        row.Activated:Connect(function()
-            openDetail(entry.userId, info)
-        end)
-    end
-end
-
-local function togglePanel(name)
-    if currentPanel == name then
-        currentPanel = nil
-    else
-        currentPanel = name
-    end
-
-    servicePanel.Visible = (currentPanel == "service")
-    executsPanel.Visible = (currentPanel == "executs")
-
-    if currentPanel == "executs" then
-        refreshExecuts()
-    end
-end
-
-serviceButton.Activated:Connect(function() togglePanel("service") end)
-executsButton.Activated:Connect(function() togglePanel("executs") end)
-
-local function publish(payload)
+local function publish(payload, topic)
     if not httpRequest then return end
+    topic = topic or currentTopic
     payload.v = 1
     payload.u = player.UserId
     payload.id = HttpService:GenerateGUID(false)
@@ -1031,7 +913,7 @@ local function publish(payload)
 end
 
 local seenCount = 0
-local function handle(raw, source)
+local function handle(raw, topic)
     local ok, data = pcall(function()
         return HttpService:JSONDecode(raw)
     end)
@@ -1046,10 +928,9 @@ local function handle(raw, source)
     end
     seen[data.id] = true
 
-    local isBackground = (source == "bg")
-
     if data.t == "presence" then
-        local wasNew = (presence[data.u] == nil) or (os.clock() - (presence[data.u].lastSeen or 0) > PRESENCE_EXPIRE)
+        local wasNew = not presence[data.u] or (os.clock() - (presence[data.u].lastSeen or 0) > PRESENCE_EXPIRE)
+
         presence[data.u] = {
             name = data.n or "?",
             displayName = data.dn or data.n or "?",
@@ -1058,27 +939,26 @@ local function handle(raw, source)
             lastSeen = os.clock()
         }
 
-        if wasNew and data.u ~= player.UserId then
+        if wasNew then
             local friend = isFriend(data.u)
-            local notifyText = friend
-                and ('chat notify service: friend join "' .. tostring(data.n or "?") .. '"')
-                or ('chat notify service: player join "' .. tostring(data.n or "?") .. '"')
+            local nick = tostring(data.n or "?")
+            local notifyText
+            if friend then
+                notifyText = 'chat notify service: friend join "' .. nick .. '"'
+            else
+                notifyText = 'chat notify service: player join "' .. nick .. '"'
+            end
             local notifyColor = friend and COLOR_NOTIFY_FRIEND or COLOR_NOTIFY_PLAYER
-            addNotify(notifyText, notifyColor, isMinimized)
+
+            if frame.Visible then
+                addLine(currentChannel(), notifyText, notifyColor)
+            else
+                addHiddenNotify(notifyText, notifyColor)
+            end
         end
 
-        if executsPanel.Visible then
-            refreshExecuts()
-        end
-        return
-    end
-
-    if isBackground then
-        if data.t == "msg" and type(data.m) == "string" then
-            local sender = Players:GetPlayerByUserId(data.u)
-            local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
-            local notifyColor = (source == "bg_global") and COLOR_NOTIFY_GLOBAL or COLOR_NOTIFY_LOCAL
-            addNotify(displayName .. ": " .. data.m:sub(1, MAX_LEN), notifyColor, isMinimized)
+        if friendsPanel.Visible then
+            refreshFriendsList()
         end
         return
     end
@@ -1086,32 +966,44 @@ local function handle(raw, source)
     local sender = Players:GetPlayerByUserId(data.u)
     local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
 
+    local channel = (topic == GLOBAL_TOPIC) and "global" or "local"
+
     if data.t == "typing" then
-        typingUntil[data.u] = os.clock() + TYPING_EXPIRE
+        typingUntil[data.u] = {expire = os.clock() + TYPING_EXPIRE, channel = channel}
         refreshTyping()
     elseif data.t == "stop" then
         typingUntil[data.u] = nil
         refreshTyping()
     elseif data.t == "msg" and type(data.m) == "string" then
         typingUntil[data.u] = nil
-        removeBillboard(data.u)
         refreshTyping()
         local text = data.m:sub(1, MAX_LEN)
-        addLine(displayName .. ": " .. text)
-        if sender then showBubble(sender, text) end
+        addLine(channel, displayName .. ": " .. text)
 
-        if not frame.Visible or isMinimized then
-            unreadCount = unreadCount + 1
-            updateUnreadBadge()
+        local isCurrent = channel == currentChannel()
+        if sender and isCurrent then
+            showBubble(sender, text)
+        end
+
+        if not frame.Visible or not isCurrent then
+            unread[channel] = unread[channel] + 1
+            updateBadge()
+        end
+
+        if not frame.Visible then
+            if channel == "global" then
+                addHiddenNotify("[Global] " .. displayName .. ": " .. text, COLOR_NOTIFY_GLOBAL)
+            else
+                addHiddenNotify("[This] " .. displayName .. ": " .. text, COLOR_NOTIFY_LOCAL)
+            end
         end
     end
 end
 
-local function listenWebSocket(relay, targetTopic, source)
-    local ok, ws = pcall(WebSocket.connect, relay.ws .. "/" .. targetTopic .. "/ws")
+local function listenWebSocket(relay)
+    local ok, ws = pcall(WebSocket.connect, relay.ws .. "/" .. LISTEN_TOPICS .. "/ws")
     if not ok or not ws then return false end
-    local key = relay.name .. "|" .. source
-    sockets[key] = ws
+    sockets[relay.name] = ws
 
     local alive = true
     local lastSeen = os.clock()
@@ -1122,7 +1014,7 @@ local function listenWebSocket(relay, targetTopic, source)
             return HttpService:JSONDecode(message)
         end)
         if ok2 and type(event) == "table" and event.event == "message" and type(event.message) == "string" then
-            handle(event.message, source)
+            handle(event.message, event.topic)
         end
     end)
 
@@ -1137,17 +1029,17 @@ local function listenWebSocket(relay, targetTopic, source)
     end
 
     pcall(function() ws:Close() end)
-    sockets[key] = nil
+    sockets[relay.name] = nil
     setConnected(relay, false)
     return true
 end
 
-local function pollOnce(relay, targetTopic, source)
+local function pollOnce(relay)
     if not httpRequest then return end
     relay.since = relay.since or tostring(os.time() - 2)
 
     local ok, res = pcall(httpRequest, {
-        Url = relay.http .. "/" .. targetTopic .. "/json?poll=1&since=" .. relay.since,
+        Url = relay.http .. "/" .. LISTEN_TOPICS .. "/json?poll=1&since=" .. relay.since,
         Method = "GET",
     })
 
@@ -1164,7 +1056,7 @@ local function pollOnce(relay, targetTopic, source)
         end)
         if ok2 and type(event) == "table" and event.event == "message" then
             if type(event.id) == "string" then relay.since = event.id end
-            if type(event.message) == "string" then handle(event.message, source) end
+            if type(event.message) == "string" then handle(event.message, event.topic) end
         end
     end
 end
@@ -1180,10 +1072,14 @@ local function runRelay(relay)
                 relay.since = nil
                 task.wait(1)
             elseif hasWebSocket and wsFails < 3 then
-                if listenWebSocket(relay, topic, "main") then wsFails = 0 else wsFails = wsFails + 1 end
+                if listenWebSocket(relay) then
+                    wsFails = 0
+                else
+                    wsFails = wsFails + 1
+                end
                 task.wait(3)
             else
-                pollOnce(relay, topic, "main")
+                pollOnce(relay)
                 pollRounds = pollRounds + 1
                 if pollRounds >= 20 then
                     pollRounds = 0
@@ -1195,42 +1091,42 @@ local function runRelay(relay)
     end)
 end
 
-local function runBackgroundRelay(relay)
-    task.spawn(function()
-        while running do
-            if relay.enabled then
-                local bgTopic = isGlobal and getLocalTopic() or GLOBAL_TOPIC
-                local source = isGlobal and "bg_local" or "bg_global"
-                if hasWebSocket then
-                    if not listenWebSocket(relay, bgTopic, source) then
-                        pollOnce(relay, bgTopic, source)
-                    end
-                else
-                    pollOnce(relay, bgTopic, source)
-                end
-            end
-            task.wait(4)
-        end
-    end)
-end
+modeButton.Activated:Connect(function()
+    publish({t = "stop"})
+    isGlobal = not isGlobal
+    updateTopic()
+
+    modeButton.Text = isGlobal and "Mode: Global Servers" or "Mode: This Server"
+    logs.global.Visible = isGlobal
+    logs["local"].Visible = not isGlobal
+    typingLabel.Parent = logs[currentChannel()]
+
+    unread[currentChannel()] = 0
+    updateBadge()
+    updateStatus()
+    refreshTyping()
+    scrollDown(logs[currentChannel()])
+end)
 
 updateStatus()
 for _, relay in ipairs(RELAYS) do
     runRelay(relay)
-    runBackgroundRelay(relay)
 end
 
 task.spawn(function()
     while running do
         local jobId = game.JobId
-        if jobId == nil or jobId == "" then jobId = "unknown" end
+        if jobId == nil or jobId == "" then
+            jobId = "unknown"
+        end
+
         publish({
             t = "presence",
             n = player.Name,
             dn = player.DisplayName,
             p = game.PlaceId,
             j = jobId,
-        })
+        }, GLOBAL_TOPIC)
         task.wait(PRESENCE_INTERVAL)
     end
 end)
@@ -1243,171 +1139,64 @@ task.spawn(function()
                 presence[userId] = nil
             end
         end
-        if executsPanel.Visible then
-            refreshExecuts()
+        if friendsPanel.Visible then
+            refreshFriendsList()
         end
         task.wait(5)
     end
 end)
 
-modeButton.Activated:Connect(function()
-    isGlobal = not isGlobal
-    updateTopic()
+local dragging = false
+local moved = false
+local dragStart = Vector3.new(0, 0, 0)
+local startPos = iconButton.Position
 
-    if isGlobal then
-        addLine("[System] Mode: All Servers", COLOR_MODE_GLOBAL)
-    else
-        addLine("[System] Mode: This Server", COLOR_MODE_LOCAL)
-    end
+local function hideChat()
+    servicePanel.Visible = false
+    friendsPanel.Visible = false
+    iconButton.Position = frame.Position
+    frame.Visible = false
+    iconButton.Visible = true
+end
 
-    for key, ws in pairs(sockets) do
-        pcall(function() ws:Close() end)
+local function showChat()
+    dragging = false
+    frame.Position = iconButton.Position
+    iconButton.Visible = false
+    toast.Visible = false
+    unread[currentChannel()] = 0
+    updateBadge()
+    frame.Visible = true
+end
+
+hideButton.Activated:Connect(hideChat)
+
+iconButton.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        moved = false
+        dragStart = input.Position
+        startPos = iconButton.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                local wasDragging = dragging
+                dragging = false
+                if wasDragging and not moved then
+                    showChat()
+                end
+            end
+        end)
     end
-    sockets = {}
-    for _, relay in ipairs(RELAYS) do
-        connected[relay.name] = false
-        relay.since = nil
-    end
-    seen = {}
-    seenCount = 0
-    updateStatus()
 end)
 
-local originalSize = frame.Size
-local lineModeSize = UDim2.new(0, 240, 0, 56)
-local originalTitle = title.Text
-
-local function animateFrameSize(target)
-    local start = frame.Size
-    for i = 0, 1, 0.075 do
-        frame.Size = UDim2.new(
-            start.X.Scale + (target.X.Scale - start.X.Scale) * i,
-            math.floor(start.X.Offset + (target.X.Offset - start.X.Offset) * i),
-            start.Y.Scale + (target.Y.Scale - start.Y.Scale) * i,
-            math.floor(start.Y.Offset + (target.Y.Offset - start.Y.Offset) * i)
-        )
-        task.wait(0.01)
-    end
-    frame.Size = target
-end
-
-local function applyLineMode()
-    if isLineMode then
-        logBox.Visible = false
-        statusLabel.Visible = false
-        servicePanel.Visible = false
-        executsPanel.Visible = false
-        serviceButton.Visible = false
-        executsButton.Visible = false
-        modeButton.Visible = false
-        inputBox.Visible = true
-        sendButton.Visible = true
-        minimizeBtn.Position = UDim2.new(1, -26, 0, 4)
-        lineModeBtn.Position = UDim2.new(1, -51, 0, 4)
-        title.Position = UDim2.new(0, 6, 0, 4)
-        title.Size = UDim2.new(1, -58, 0, 20)
-        inputBox.Position = UDim2.new(0, 6, 0, 28)
-        sendButton.Position = UDim2.new(1, -62, 0, 28)
-        animateFrameSize(lineModeSize)
-    else
-        logBox.Visible = true
-        statusLabel.Visible = true
-        serviceButton.Visible = true
-        executsButton.Visible = true
-        modeButton.Visible = true
-        inputBox.Visible = true
-        sendButton.Visible = true
-        minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
-        lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
-        serviceButton.Position = UDim2.new(1, -76, 0, 5)
-        executsButton.Position = UDim2.new(1, -101, 0, 5)
-        modeButton.Position = UDim2.new(1, -126, 0, 5)
-        title.Position = UDim2.new(0, 6, 0, 0)
-        title.Size = UDim2.new(1, -129, 0, 28)
-        inputBox.Position = UDim2.new(0, 6, 0, 144)
-        sendButton.Position = UDim2.new(1, -62, 0, 144)
-        animateFrameSize(originalSize)
-    end
-end
-
-local function toggleMinimize()
-    isMinimized = not isMinimized
-
-    if isMinimized then
-        title.Text = "HB"
-        title.TextSize = 18
-        title.Size = UDim2.new(1, 0, 1, 0)
-        title.Position = UDim2.new(0, 0, 0, 0)
-        title.TextXAlignment = Enum.TextXAlignment.Center
-        title.TextYAlignment = Enum.TextYAlignment.Center
-
-        logBox.Visible = false
-        inputBox.Visible = false
-        sendButton.Visible = false
-        statusLabel.Visible = false
-        servicePanel.Visible = false
-        executsPanel.Visible = false
-        serviceButton.Visible = false
-        executsButton.Visible = false
-        modeButton.Visible = false
-        minimizeBtn.Visible = false
-        lineModeBtn.Visible = false
-        closeDetail()
-
-        animateFrameSize(UDim2.new(0, 60, 0, 30))
-
-        invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
-        invisibleExpandBtn.Position = UDim2.new(0, 0, 0, 0)
-        invisibleExpandBtn.Visible = true
-        invisibleExpandBtn.Active = true
-    else
-        minimizeBtn.Visible = true
-        lineModeBtn.Visible = true
-        serviceButton.Visible = true
-        executsButton.Visible = true
-        modeButton.Visible = true
-
-        title.Text = originalTitle
-        title.TextSize = 18
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.TextYAlignment = Enum.TextYAlignment.Center
-        invisibleExpandBtn.Visible = false
-
-        if isLineMode then
-            applyLineMode()
-        else
-            minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
-            lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
-            serviceButton.Position = UDim2.new(1, -76, 0, 5)
-            executsButton.Position = UDim2.new(1, -101, 0, 5)
-            modeButton.Position = UDim2.new(1, -126, 0, 5)
-            title.Size = UDim2.new(1, -129, 0, 28)
-            title.Position = UDim2.new(0, 6, 0, 0)
-            logBox.Visible = true
-            inputBox.Visible = true
-            sendButton.Visible = true
-            statusLabel.Visible = true
-            inputBox.Position = UDim2.new(0, 6, 0, 144)
-            sendButton.Position = UDim2.new(1, -62, 0, 144)
-            animateFrameSize(originalSize)
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local d = input.Position - dragStart
+        if d.Magnitude > 6 then moved = true end
+        if moved then
+            iconButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
-
-        unreadCount = 0
-        updateUnreadBadge()
-    end
-end
-
-minimizeBtn.MouseButton1Click:Connect(toggleMinimize)
-
-lineModeBtn.MouseButton1Click:Connect(function()
-    if isMinimized then return end
-    isLineMode = not isLineMode
-    applyLineMode()
-end)
-
-invisibleExpandBtn.MouseButton1Click:Connect(function()
-    if isMinimized then
-        toggleMinimize()
     end
 end)
 
@@ -1426,8 +1215,13 @@ local function sendMessage()
     text = text:sub(1, MAX_LEN)
     inputBox.Text = ""
     lastTypingSent = 0
-    addLine("You: " .. text, Color3.fromRGB(210, 190, 255))
-    publish({t = "msg", m = text, n = player.Name, dn = player.DisplayName})
+    addLine(currentChannel(), "You: " .. text, Color3.fromRGB(210, 190, 255))
+    publish({
+        t = "msg",
+        m = text,
+        n = player.Name,
+        dn = player.DisplayName,
+    })
     showBubble(player, text)
 end
 
@@ -1441,6 +1235,14 @@ inputBox.FocusLost:Connect(function(enterPressed)
     end
 end)
 
+closeButton.Activated:Connect(function()
+    running = false
+    publish({t = "stop"})
+    for _, ws in pairs(sockets) do pcall(function() ws:Close() end) end
+    for userId in pairs(billboards) do removeBillboard(userId) end
+    screenGui:Destroy()
+end)
+
 local userId = Players:GetUserIdFromNameAsync("prespeshnikShashlika")
 local thumbType = Enum.ThumbnailType.HeadShot
 local thumbSize = Enum.ThumbnailSize.Size420x420
@@ -1448,9 +1250,7 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "FE Chat GUI",
-    Text = "version V4.0",
+    Text = "version V5.0",
     Icon = content,
     Duration = 7
 })
-
-toggleMinimize()
