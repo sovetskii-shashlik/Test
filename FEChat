@@ -33,7 +33,14 @@ local COLOR_ON = Color3.fromRGB(80, 20, 20)
 local COLOR_JOIN = Color3.fromRGB(40, 80, 160)
 local COLOR_COPY = Color3.fromRGB(40, 120, 70)
 
-local isGlobal = true
+local COLOR_MODE_LOCAL = Color3.fromRGB(120, 220, 120)
+local COLOR_MODE_GLOBAL = Color3.fromRGB(255, 180, 80)
+local COLOR_NOTIFY_LOCAL = Color3.fromRGB(255, 80, 80)
+local COLOR_NOTIFY_GLOBAL = Color3.fromRGB(100, 160, 255)
+local COLOR_NOTIFY_FRIEND = Color3.fromRGB(120, 255, 120)
+local COLOR_NOTIFY_PLAYER = Color3.fromRGB(200, 200, 200)
+
+local isGlobal = false
 
 local function getLocalTopic()
     local job = game.JobId
@@ -43,14 +50,10 @@ local function getLocalTopic()
     return "hbfe-local-" .. tostring(job):gsub("[^%w_%-]", "")
 end
 
-local topic = GLOBAL_TOPIC
+local topic = getLocalTopic()
 
 local function updateTopic()
-    if isGlobal then
-        topic = GLOBAL_TOPIC
-    else
-        topic = getLocalTopic()
-    end
+    topic = isGlobal and GLOBAL_TOPIC or getLocalTopic()
 end
 updateTopic()
 
@@ -66,7 +69,7 @@ local seen = {}
 local typingUntil = {}
 local billboards = {}
 local presence = {}
-local relayThreads = {}
+local presenceSeenAt = {}
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -99,6 +102,13 @@ local function setClip(text)
     local f = setclipboard or toclipboard or set_clipboard
     if not f then return false end
     return (pcall(f, tostring(text)))
+end
+
+local function isFriend(userId)
+    local ok, res = pcall(function()
+        return player:IsFriendsWith(userId)
+    end)
+    return ok and res
 end
 
 local screenGui = Instance.new("ScreenGui")
@@ -430,6 +440,32 @@ unreadLabel.TextSize = 10
 unreadLabel.ZIndex = 11
 unreadLabel.Parent = unreadBadge
 
+local notifyStack = Instance.new("Frame")
+notifyStack.Name = "NotifyStack"
+notifyStack.Size = UDim2.new(1, -12, 0, 20)
+notifyStack.Position = UDim2.new(0, 6, 0, 172)
+notifyStack.BackgroundTransparency = 1
+notifyStack.Parent = frame
+notifyStack.ZIndex = 20
+
+local notifyLayout = Instance.new("UIListLayout")
+notifyLayout.Padding = UDim.new(0, 2)
+notifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+notifyLayout.Parent = notifyStack
+
+local hiddenNotifyStack = Instance.new("Frame")
+hiddenNotifyStack.Name = "HiddenNotifyStack"
+hiddenNotifyStack.Size = UDim2.new(1, 0, 1, 0)
+hiddenNotifyStack.Position = UDim2.new(0, 0, 0, 0)
+hiddenNotifyStack.BackgroundTransparency = 1
+hiddenNotifyStack.Parent = frame
+hiddenNotifyStack.ZIndex = 20
+
+local hiddenNotifyLayout = Instance.new("UIListLayout")
+hiddenNotifyLayout.Padding = UDim.new(0, 2)
+hiddenNotifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+hiddenNotifyLayout.Parent = hiddenNotifyStack
+
 local unreadCount = 0
 local isMinimized = false
 local isLineMode = false
@@ -446,6 +482,31 @@ local function updateUnreadBadge()
     unreadBadge.Size = UDim2.new(0, w, 0, 16)
     unreadBadge.Position = UDim2.new(1, -w - 2, 1, -18)
     unreadLabel.Text = tostring(unreadCount)
+end
+
+local notifyCounter = 0
+local function addNotify(text, color, onHidden)
+    local stack = onHidden and hiddenNotifyStack or notifyStack
+    notifyCounter = notifyCounter + 1
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -8, 0, 0)
+    lbl.AutomaticSize = Enum.AutomaticSize.Y
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = color or WHITE
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.LayoutOrder = notifyCounter
+    lbl.ZIndex = 21
+    lbl.Parent = stack
+
+    task.delay(6, function()
+        if lbl.Parent then
+            lbl:Destroy()
+        end
+    end)
 end
 
 local lineCount = 0
@@ -678,13 +739,15 @@ local function updateStatus()
         end
     end
 
-    local mode = isGlobal and "[Global] " or "[Local] "
+    local mode = isGlobal and "[All Servers] " or "[This Server] "
+    local modeColor = isGlobal and COLOR_MODE_GLOBAL or COLOR_MODE_LOCAL
 
-    if not httpRequest and not hasWebSocket then
-        statusLabel.Text = mode .. "No request/WebSocket support."
-    else
-        statusLabel.Text = mode .. "Relays " .. okCount .. "/" .. enabledCount .. ": " .. table.concat(parts, ", ")
-    end
+    statusLabel.RichText = true
+    statusLabel.Text = string.format(
+        '<font color="rgb(%d,%d,%d)">%s</font>Relays %d/%d: %s',
+        math.floor(modeColor.R * 255), math.floor(modeColor.G * 255), math.floor(modeColor.B * 255),
+        mode, okCount, enabledCount, table.concat(parts, ", ")
+    )
 end
 
 local function setConnected(relay, value)
@@ -968,7 +1031,7 @@ local function publish(payload)
 end
 
 local seenCount = 0
-local function handle(raw)
+local function handle(raw, source)
     local ok, data = pcall(function()
         return HttpService:JSONDecode(raw)
     end)
@@ -983,7 +1046,10 @@ local function handle(raw)
     end
     seen[data.id] = true
 
+    local isBackground = (source == "bg")
+
     if data.t == "presence" then
+        local wasNew = (presence[data.u] == nil) or (os.clock() - (presence[data.u].lastSeen or 0) > PRESENCE_EXPIRE)
         presence[data.u] = {
             name = data.n or "?",
             displayName = data.dn or data.n or "?",
@@ -991,8 +1057,28 @@ local function handle(raw)
             jobId = data.j,
             lastSeen = os.clock()
         }
+
+        if wasNew and data.u ~= player.UserId then
+            local friend = isFriend(data.u)
+            local notifyText = friend
+                and ('chat notify service: friend join "' .. tostring(data.n or "?") .. '"')
+                or ('chat notify service: player join "' .. tostring(data.n or "?") .. '"')
+            local notifyColor = friend and COLOR_NOTIFY_FRIEND or COLOR_NOTIFY_PLAYER
+            addNotify(notifyText, notifyColor, isMinimized)
+        end
+
         if executsPanel.Visible then
             refreshExecuts()
+        end
+        return
+    end
+
+    if isBackground then
+        if data.t == "msg" and type(data.m) == "string" then
+            local sender = Players:GetPlayerByUserId(data.u)
+            local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
+            local notifyColor = (source == "bg_global") and COLOR_NOTIFY_GLOBAL or COLOR_NOTIFY_LOCAL
+            addNotify(displayName .. ": " .. data.m:sub(1, MAX_LEN), notifyColor, isMinimized)
         end
         return
     end
@@ -1021,10 +1107,11 @@ local function handle(raw)
     end
 end
 
-local function listenWebSocket(relay)
-    local ok, ws = pcall(WebSocket.connect, relay.ws .. "/" .. topic .. "/ws")
+local function listenWebSocket(relay, targetTopic, source)
+    local ok, ws = pcall(WebSocket.connect, relay.ws .. "/" .. targetTopic .. "/ws")
     if not ok or not ws then return false end
-    sockets[relay.name] = ws
+    local key = relay.name .. "|" .. source
+    sockets[key] = ws
 
     local alive = true
     local lastSeen = os.clock()
@@ -1035,7 +1122,7 @@ local function listenWebSocket(relay)
             return HttpService:JSONDecode(message)
         end)
         if ok2 and type(event) == "table" and event.event == "message" and type(event.message) == "string" then
-            handle(event.message)
+            handle(event.message, source)
         end
     end)
 
@@ -1050,17 +1137,17 @@ local function listenWebSocket(relay)
     end
 
     pcall(function() ws:Close() end)
-    sockets[relay.name] = nil
+    sockets[key] = nil
     setConnected(relay, false)
     return true
 end
 
-local function pollOnce(relay)
+local function pollOnce(relay, targetTopic, source)
     if not httpRequest then return end
     relay.since = relay.since or tostring(os.time() - 2)
 
     local ok, res = pcall(httpRequest, {
-        Url = relay.http .. "/" .. topic .. "/json?poll=1&since=" .. relay.since,
+        Url = relay.http .. "/" .. targetTopic .. "/json?poll=1&since=" .. relay.since,
         Method = "GET",
     })
 
@@ -1077,13 +1164,13 @@ local function pollOnce(relay)
         end)
         if ok2 and type(event) == "table" and event.event == "message" then
             if type(event.id) == "string" then relay.since = event.id end
-            if type(event.message) == "string" then handle(event.message) end
+            if type(event.message) == "string" then handle(event.message, source) end
         end
     end
 end
 
 local function runRelay(relay)
-    local t = task.spawn(function()
+    task.spawn(function()
         local wsFails = 0
         local pollRounds = 0
 
@@ -1093,10 +1180,10 @@ local function runRelay(relay)
                 relay.since = nil
                 task.wait(1)
             elseif hasWebSocket and wsFails < 3 then
-                if listenWebSocket(relay) then wsFails = 0 else wsFails = wsFails + 1 end
+                if listenWebSocket(relay, topic, "main") then wsFails = 0 else wsFails = wsFails + 1 end
                 task.wait(3)
             else
-                pollOnce(relay)
+                pollOnce(relay, topic, "main")
                 pollRounds = pollRounds + 1
                 if pollRounds >= 20 then
                     pollRounds = 0
@@ -1106,12 +1193,31 @@ local function runRelay(relay)
             end
         end
     end)
-    table.insert(relayThreads, t)
+end
+
+local function runBackgroundRelay(relay)
+    task.spawn(function()
+        while running do
+            if relay.enabled then
+                local bgTopic = isGlobal and getLocalTopic() or GLOBAL_TOPIC
+                local source = isGlobal and "bg_local" or "bg_global"
+                if hasWebSocket then
+                    if not listenWebSocket(relay, bgTopic, source) then
+                        pollOnce(relay, bgTopic, source)
+                    end
+                else
+                    pollOnce(relay, bgTopic, source)
+                end
+            end
+            task.wait(4)
+        end
+    end)
 end
 
 updateStatus()
 for _, relay in ipairs(RELAYS) do
     runRelay(relay)
+    runBackgroundRelay(relay)
 end
 
 task.spawn(function()
@@ -1149,12 +1255,12 @@ modeButton.Activated:Connect(function()
     updateTopic()
 
     if isGlobal then
-        addLine("[System] Mode: Global", Color3.fromRGB(180, 255, 180))
+        addLine("[System] Mode: All Servers", COLOR_MODE_GLOBAL)
     else
-        addLine("[System] Mode: This Server", Color3.fromRGB(180, 220, 255))
+        addLine("[System] Mode: This Server", COLOR_MODE_LOCAL)
     end
 
-    for name, ws in pairs(sockets) do
+    for key, ws in pairs(sockets) do
         pcall(function() ws:Close() end)
     end
     sockets = {}
@@ -1342,7 +1448,7 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "FE Chat GUI",
-    Text = "version V3.5",
+    Text = "version V4.0",
     Icon = content,
     Duration = 7
 })
