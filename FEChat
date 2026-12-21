@@ -16,6 +16,7 @@ local RELAYS = {
 }
 
 local ROOM_OVERRIDE = nil
+local GLOBAL_TOPIC = "hbfe-global"
 
 local MAX_LEN = 200
 local MAX_LINES = 100
@@ -32,9 +33,26 @@ local COLOR_ON = Color3.fromRGB(80, 20, 20)
 local COLOR_JOIN = Color3.fromRGB(40, 80, 160)
 local COLOR_COPY = Color3.fromRGB(40, 120, 70)
 
-local roomName = tostring(ROOM_OVERRIDE or (game.JobId ~= "" and game.JobId or game.PlaceId))
-roomName = roomName:gsub("[^%w_%-]", "")
-local topic = "hbfe-" .. roomName
+local isGlobal = true
+
+local function getLocalTopic()
+    local job = game.JobId
+    if not job or job == "" then
+        return "hbfe-local-" .. tostring(game.PlaceId)
+    end
+    return "hbfe-local-" .. tostring(job):gsub("[^%w_%-]", "")
+end
+
+local topic = GLOBAL_TOPIC
+
+local function updateTopic()
+    if isGlobal then
+        topic = GLOBAL_TOPIC
+    else
+        topic = getLocalTopic()
+    end
+end
+updateTopic()
 
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
 
@@ -48,6 +66,7 @@ local seen = {}
 local typingUntil = {}
 local billboards = {}
 local presence = {}
+local relayThreads = {}
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -130,10 +149,10 @@ frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
 end)
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -104, 0, 28)
+title.Size = UDim2.new(1, -129, 0, 28)
 title.Position = UDim2.new(0, 6, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "HB FE Chat"
+title.Text = "FE Chat GUI"
 title.TextColor3 = WHITE
 title.Font = Enum.Font.GothamBold
 title.TextSize = 18
@@ -225,6 +244,19 @@ executsButton.TextSize = 12
 executsButton.ZIndex = 2
 executsButton.Parent = frame
 addCorner(executsButton, 4)
+
+local modeButton = Instance.new("TextButton")
+modeButton.Size = UDim2.new(0, 20, 0, 20)
+modeButton.Position = UDim2.new(1, -126, 0, 5)
+modeButton.BackgroundColor3 = COLOR_OFF
+modeButton.BorderSizePixel = 0
+modeButton.Text = "M"
+modeButton.TextColor3 = WHITE
+modeButton.Font = Enum.Font.GothamBold
+modeButton.TextSize = 12
+modeButton.ZIndex = 2
+modeButton.Parent = frame
+addCorner(modeButton, 4)
 
 local invisibleExpandBtn = Instance.new("TextButton")
 invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
@@ -646,10 +678,12 @@ local function updateStatus()
         end
     end
 
+    local mode = isGlobal and "[Global] " or "[Local] "
+
     if not httpRequest and not hasWebSocket then
-        statusLabel.Text = "No request/WebSocket support."
+        statusLabel.Text = mode .. "No request/WebSocket support."
     else
-        statusLabel.Text = "Relays " .. okCount .. "/" .. enabledCount .. ": " .. table.concat(parts, ", ")
+        statusLabel.Text = mode .. "Relays " .. okCount .. "/" .. enabledCount .. ": " .. table.concat(parts, ", ")
     end
 end
 
@@ -1049,7 +1083,7 @@ local function pollOnce(relay)
 end
 
 local function runRelay(relay)
-    task.spawn(function()
+    local t = task.spawn(function()
         local wsFails = 0
         local pollRounds = 0
 
@@ -1072,6 +1106,7 @@ local function runRelay(relay)
             end
         end
     end)
+    table.insert(relayThreads, t)
 end
 
 updateStatus()
@@ -1109,6 +1144,29 @@ task.spawn(function()
     end
 end)
 
+modeButton.Activated:Connect(function()
+    isGlobal = not isGlobal
+    updateTopic()
+
+    if isGlobal then
+        addLine("[System] Mode: Global", Color3.fromRGB(180, 255, 180))
+    else
+        addLine("[System] Mode: This Server", Color3.fromRGB(180, 220, 255))
+    end
+
+    for name, ws in pairs(sockets) do
+        pcall(function() ws:Close() end)
+    end
+    sockets = {}
+    for _, relay in ipairs(RELAYS) do
+        connected[relay.name] = false
+        relay.since = nil
+    end
+    seen = {}
+    seenCount = 0
+    updateStatus()
+end)
+
 local originalSize = frame.Size
 local lineModeSize = UDim2.new(0, 240, 0, 56)
 local originalTitle = title.Text
@@ -1135,6 +1193,7 @@ local function applyLineMode()
         executsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
+        modeButton.Visible = false
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 4)
@@ -1149,14 +1208,16 @@ local function applyLineMode()
         statusLabel.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
+        modeButton.Visible = true
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
         lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
         serviceButton.Position = UDim2.new(1, -76, 0, 5)
         executsButton.Position = UDim2.new(1, -101, 0, 5)
+        modeButton.Position = UDim2.new(1, -126, 0, 5)
         title.Position = UDim2.new(0, 6, 0, 0)
-        title.Size = UDim2.new(1, -104, 0, 28)
+        title.Size = UDim2.new(1, -129, 0, 28)
         inputBox.Position = UDim2.new(0, 6, 0, 144)
         sendButton.Position = UDim2.new(1, -62, 0, 144)
         animateFrameSize(originalSize)
@@ -1182,6 +1243,7 @@ local function toggleMinimize()
         executsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
+        modeButton.Visible = false
         minimizeBtn.Visible = false
         lineModeBtn.Visible = false
         closeDetail()
@@ -1197,6 +1259,7 @@ local function toggleMinimize()
         lineModeBtn.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
+        modeButton.Visible = true
 
         title.Text = originalTitle
         title.TextSize = 18
@@ -1211,7 +1274,8 @@ local function toggleMinimize()
             lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
             serviceButton.Position = UDim2.new(1, -76, 0, 5)
             executsButton.Position = UDim2.new(1, -101, 0, 5)
-            title.Size = UDim2.new(1, -104, 0, 28)
+            modeButton.Position = UDim2.new(1, -126, 0, 5)
+            title.Size = UDim2.new(1, -129, 0, 28)
             title.Position = UDim2.new(0, 6, 0, 0)
             logBox.Visible = true
             inputBox.Visible = true
@@ -1278,8 +1342,9 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "FE Chat GUI",
-    Text = "version V3.0",
+    Text = "version V3.5",
     Icon = content,
     Duration = 7
 })
+
 toggleMinimize()
