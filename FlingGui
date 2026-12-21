@@ -1,4 +1,4 @@
---// Fling Gui V55.0 (refactored)
+--// Fling Gui V50.0 (refactored)
 --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
@@ -164,7 +164,7 @@ local function createHeaderButton(text, position)
 end
 
 local minimizeBtn = createHeaderButton("-", UDim2.new(1, -25, 0, 5))
-local pageBtn = createHeaderButton("1", UDim2.new(0, 5, 0, 5))
+local pageBtn = createHeaderButton("1", UDim2.new(0, 22, 0, 5))
 
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
@@ -406,13 +406,30 @@ local function setPageVisible(index, visible)
     end
 end
 
-pageBtn.MouseButton1Click:Connect(function()
-    setPageVisible(currentPage, false)
-    currentPage = currentPage % #pages + 1
-    setPageVisible(currentPage, true)
-    pageBtn.Text = tostring(currentPage)
-    statusLabel.Visible = true
-end)
+-- Навигация: < номер >  (всё внутри do-блока, чтобы не плодить локальные верхнего уровня).
+-- "<" и ">" вложены в кнопку с номером, поэтому прячутся вместе с ней при сворачивании.
+do
+    local function goToPage(delta)
+        setPageVisible(currentPage, false)
+        currentPage = (currentPage - 1 + delta) % #pages + 1
+        setPageVisible(currentPage, true)
+        pageBtn.Text = tostring(currentPage)
+        statusLabel.Visible = true
+    end
+
+    pageBtn.Size = UDim2.new(0, 16, 0, 20)
+
+    local prevBtn = createHeaderButton("<", UDim2.new(0, -18, 0, 0))
+    prevBtn.Size = UDim2.new(0, 16, 0, 20)
+    prevBtn.Parent = pageBtn
+
+    local nextBtn = createHeaderButton(">", UDim2.new(0, 18, 0, 0))
+    nextBtn.Size = UDim2.new(0, 16, 0, 20)
+    nextBtn.Parent = pageBtn
+
+    prevBtn.MouseButton1Click:Connect(function() goToPage(-1) end)
+    nextBtn.MouseButton1Click:Connect(function() goToPage(1) end)
+end
 
 local isMinimized = false
 local originalSize = frame.Size
@@ -2418,7 +2435,7 @@ local content, isReady = Players:GetUserThumbnailAsync(
 
 StarterGui:SetCore("SendNotification", {
     Title = "Fling GUI",
-    Text = "version V55.0",
+    Text = "version V50.0",
     Icon = content,
     Duration = 7,
 })
