@@ -1,4 +1,4 @@
---// Fling Gui V55.0 (refactored)
+--// Fling Gui V50.0 (refactored)
 --// by prespeshnikShashlika
 --// loadstring version: loadstring(game:HttpGet("https://glot.io/snippets/h86gnsdgud/raw/FlingGui.lua"))()
 
@@ -2557,9 +2557,7 @@ end)
 -- ANTI TELEPORT (страница 4: Place, страница 5: остальные + Jump)
 -- Всё внутри функции, чтобы не плодить локальные переменные верхнего уровня.
 -- Хуки блокируют ВСЕ подходящие вызовы, без фильтра checkcaller (он у экзекутора
--- считает своим что угодно). Свои функции Fling GUI тоже блокируются, пока кнопка включена,
--- КРОМЕ jump / CFrame / SPPCF: их флинг использует, поэтому при активном Fling Players
--- (и FLING_GRACE секунд после него, пока персонаж возвращается назад) они разрешены.
+-- считает своим что угодно). Свои функции Fling GUI тоже блокируются, пока кнопка включена.
 -- Anti Jump: откат рывка позиции (ловит и серверные телепорты, как в бета-скрипте).
 -- Строка Status показывает, что именно было заблокировано.
 ----------------------------------------------------------------------
@@ -2571,20 +2569,9 @@ task.spawn(function()
         Teleport = true, TeleportToPlaceInstance = true, TeleportToPrivateServer = true,
         TeleportToSpawnByName = true, TeleportAsync = true, TeleportPartyAsync = true,
     }
-    local JUMP_STEP = 30    -- студов за кадр: рывок больше этого считается телепортом
-    local FLING_GRACE = 2   -- секунд после остановки флинга, пока он возвращает персонажа назад
-    local rolling = false   -- наш собственный откат не должен блокироваться хуком
-    local lastFling = 0
+    local JUMP_STEP = 30 -- студов за кадр: рывок больше этого считается телепортом
+    local rolling = false -- наш собственный откат не должен блокироваться хуком
     local teleportHooked = false
-
-    -- флинг сейчас активен (или только что закончился)?
-    local function flingAllowed()
-        if flingActive then
-            lastFling = tick()
-            return true
-        end
-        return tick() - lastFling < FLING_GRACE
-    end
 
     -- часть моего персонажа (или он сам)?
     local function isMine(inst)
@@ -2622,7 +2609,7 @@ task.spawn(function()
                     return nil
                 end
             elseif method == "SetPrimaryPartCFrame" then
-                if AT.sppcf and isMine(self) and not flingAllowed() then
+                if AT.sppcf and isMine(self) then
                     blocked(method)
                     return nil
                 end
@@ -2640,8 +2627,7 @@ task.spawn(function()
         local oldNewIndexHook
         oldNewIndexHook = hookmetamethod(game, "__newindex", wrap(function(self, key, value)
             if not rolling then
-                local on = (key == "CFrame" and AT.cframe and not flingAllowed())
-                    or (key == "Position" and AT.position)
+                local on = (key == "CFrame" and AT.cframe) or (key == "Position" and AT.position)
                 if on and self:IsA("BasePart") and isMine(self) then
                     blocked(key)
                     return
@@ -2671,8 +2657,6 @@ task.spawn(function()
     -- Anti Jump: если корень за кадр улетел дальше порога, возвращаем на прежнее место
     local last, lastRoot
     RunService.Heartbeat:Connect(function(dt)
-        if flingActive then lastFling = tick() end
-
         if not AT.jump then
             last = nil
             return
@@ -2682,12 +2666,6 @@ task.spawn(function()
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if not root then
             last = nil
-            return
-        end
-
-        -- при активном флинге рывки разрешены, эталонная точка просто следует за персонажем
-        if flingAllowed() then
-            last, lastRoot = root.CFrame, root
             return
         end
 
