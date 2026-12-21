@@ -22,7 +22,7 @@ local TYPING_RESEND = 3
 local TYPING_EXPIRE = 6
 local PRESENCE_INTERVAL = 12
 local PRESENCE_EXPIRE = 25
-local TOAST_TIME = 4
+local NOTIFY_TIME = 5
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 local FRAME_BG = Color3.fromRGB(40, 40, 40)
@@ -453,13 +453,27 @@ unreadLabel.TextSize = 10
 unreadLabel.ZIndex = 11
 unreadLabel.Parent = unreadBadge
 
+local notifyStack = Instance.new("Frame")
+notifyStack.Name = "NotifyStack"
+notifyStack.Size = UDim2.new(1, -12, 0, 0)
+notifyStack.Position = UDim2.new(0, 6, 0, 196)
+notifyStack.BackgroundTransparency = 1
+notifyStack.ZIndex = 30
+notifyStack.Parent = frame
+
+local notifyLayout = Instance.new("UIListLayout")
+notifyLayout.Padding = UDim.new(0, 2)
+notifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+notifyLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+notifyLayout.Parent = notifyStack
+
 local hiddenNotifyStack = Instance.new("Frame")
 hiddenNotifyStack.Name = "HiddenNotifyStack"
-hiddenNotifyStack.Size = UDim2.new(0, 160, 0, 0)
+hiddenNotifyStack.Size = UDim2.new(0, 220, 0, 0)
 hiddenNotifyStack.AnchorPoint = Vector2.new(0, 1)
 hiddenNotifyStack.Position = UDim2.new(0, 0, 0, -4)
 hiddenNotifyStack.BackgroundTransparency = 1
-hiddenNotifyStack.ZIndex = 20
+hiddenNotifyStack.ZIndex = 30
 hiddenNotifyStack.Parent = frame
 
 local hiddenNotifyLayout = Instance.new("UIListLayout")
@@ -467,19 +481,6 @@ hiddenNotifyLayout.Padding = UDim.new(0, 2)
 hiddenNotifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
 hiddenNotifyLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 hiddenNotifyLayout.Parent = hiddenNotifyStack
-
-local notifyStack = Instance.new("Frame")
-notifyStack.Name = "NotifyStack"
-notifyStack.Size = UDim2.new(1, -12, 0, 0)
-notifyStack.Position = UDim2.new(0, 6, 0, 172)
-notifyStack.BackgroundTransparency = 1
-notifyStack.ZIndex = 20
-notifyStack.Parent = frame
-
-local notifyLayout = Instance.new("UIListLayout")
-notifyLayout.Padding = UDim.new(0, 2)
-notifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-notifyLayout.Parent = notifyStack
 
 local unread = {global = 0, ["local"] = 0}
 local isMinimized = false
@@ -504,6 +505,7 @@ local notifyCounter = 0
 local function addNotify(text, color, hidden)
     local stack = hidden and hiddenNotifyStack or notifyStack
     notifyCounter = notifyCounter + 1
+
     local lbl = Instance.new("TextLabel")
     lbl.Size = UDim2.new(1, 0, 0, 0)
     lbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -515,10 +517,10 @@ local function addNotify(text, color, hidden)
     lbl.TextWrapped = true
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.LayoutOrder = notifyCounter
-    lbl.ZIndex = 21
+    lbl.ZIndex = 31
     lbl.Parent = stack
 
-    task.delay(TOAST_TIME, function()
+    task.delay(NOTIFY_TIME, function()
         if lbl.Parent then lbl:Destroy() end
     end)
 end
@@ -552,7 +554,9 @@ local function addLine(channel, text, color)
     local children = log:GetChildren()
     local labels = {}
     for _, child in ipairs(children) do
-        if child:IsA("TextLabel") and child ~= typingLabel then table.insert(labels, child) end
+        if child:IsA("TextLabel") and child ~= typingLabel then
+            table.insert(labels, child)
+        end
     end
     if #labels > MAX_LINES then
         table.sort(labels, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
@@ -890,7 +894,6 @@ local function openDetail(userId, info)
     idBox.TextWrapped = true
     idBox.Parent = win
     addCorner(idBox, 6)
-    addStroke(idBox, 1.5)
 
     local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
 
@@ -1068,7 +1071,6 @@ local function handle(raw, rawTopic)
 
     if data.t == "presence" then
         local wasNew = not presence[data.u] or (os.clock() - (presence[data.u].lastSeen or 0) > PRESENCE_EXPIRE)
-
         presence[data.u] = {
             name = data.n or "?",
             displayName = data.dn or data.n or "?",
@@ -1080,12 +1082,9 @@ local function handle(raw, rawTopic)
         if wasNew then
             local friend = isFriend(data.u)
             local nick = tostring(data.n or "?")
-            local notifyText
-            if friend then
-                notifyText = 'chat notify service: friend join "' .. nick .. '"'
-            else
-                notifyText = 'chat notify service: player join "' .. nick .. '"'
-            end
+            local notifyText = friend
+                and ('chat notify service: friend join "' .. nick .. '"')
+                or ('chat notify service: player join "' .. nick .. '"')
             local notifyColor = friend and COLOR_NOTIFY_FRIEND or COLOR_NOTIFY_PLAYER
 
             if frame.Visible and not isMinimized then
@@ -1103,7 +1102,6 @@ local function handle(raw, rawTopic)
 
     local sender = Players:GetPlayerByUserId(data.u)
     local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
-
     local channel = (rawTopic == GLOBAL_TOPIC) and "global" or "local"
 
     if data.t == "typing" then
@@ -1115,6 +1113,7 @@ local function handle(raw, rawTopic)
     elseif data.t == "msg" and type(data.m) == "string" then
         typingUntil[data.u] = nil
         refreshTyping()
+
         local text = data.m:sub(1, MAX_LEN)
         addLine(channel, displayName .. ": " .. text)
 
@@ -1128,19 +1127,18 @@ local function handle(raw, rawTopic)
             updateUnreadBadge()
         end
 
-        if not frame.Visible or isMinimized then
+        local hidden = (not frame.Visible) or isMinimized
+        if hidden then
             if channel == "global" then
                 addNotify("[Global] " .. displayName .. ": " .. text, COLOR_NOTIFY_GLOBAL, true)
             else
                 addNotify("[This] " .. displayName .. ": " .. text, COLOR_NOTIFY_LOCAL, true)
             end
-        else
-            if not isCurrent then
-                if channel == "global" then
-                    addNotify("[Global] " .. displayName .. ": " .. text, COLOR_NOTIFY_GLOBAL, false)
-                else
-                    addNotify("[This] " .. displayName .. ": " .. text, COLOR_NOTIFY_LOCAL, false)
-                end
+        elseif not isCurrent then
+            if channel == "global" then
+                addNotify("[Global] " .. displayName .. ": " .. text, COLOR_NOTIFY_GLOBAL, false)
+            else
+                addNotify("[This] " .. displayName .. ": " .. text, COLOR_NOTIFY_LOCAL, false)
             end
         end
     end
