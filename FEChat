@@ -5,6 +5,7 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
+local TeleportService = game:GetService("TeleportService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -20,12 +21,16 @@ local MAX_LEN = 200
 local MAX_LINES = 100
 local TYPING_RESEND = 3
 local TYPING_EXPIRE = 6
+local PRESENCE_INTERVAL = 12
+local PRESENCE_EXPIRE = 25
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 local FRAME_BG = Color3.fromRGB(40, 40, 40)
 local INPUT_BG = Color3.fromRGB(30, 30, 30)
 local COLOR_OFF = Color3.fromRGB(60, 60, 60)
 local COLOR_ON = Color3.fromRGB(80, 20, 20)
+local COLOR_JOIN = Color3.fromRGB(40, 80, 160)
+local COLOR_COPY = Color3.fromRGB(40, 120, 70)
 
 local roomName = tostring(ROOM_OVERRIDE or (game.JobId ~= "" and game.JobId or game.PlaceId))
 roomName = roomName:gsub("[^%w_%-]", "")
@@ -42,6 +47,7 @@ local hasWebSocket = (WebSocket and WebSocket.connect) and true or false
 local seen = {}
 local typingUntil = {}
 local billboards = {}
+local presence = {}
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -68,6 +74,12 @@ local function addStroke(obj, thickness)
     stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
     stroke.Parent = obj
     return stroke
+end
+
+local function setClip(text)
+    local f = setclipboard or toclipboard or set_clipboard
+    if not f then return false end
+    return (pcall(f, tostring(text)))
 end
 
 local screenGui = Instance.new("ScreenGui")
@@ -118,7 +130,7 @@ frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
 end)
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -82, 0, 28)
+title.Size = UDim2.new(1, -104, 0, 28)
 title.Position = UDim2.new(0, 6, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "HB FE Chat"
@@ -200,6 +212,19 @@ serviceButton.TextSize = 12
 serviceButton.ZIndex = 2
 serviceButton.Parent = frame
 addCorner(serviceButton, 4)
+
+local executsButton = Instance.new("TextButton")
+executsButton.Size = UDim2.new(0, 20, 0, 20)
+executsButton.Position = UDim2.new(1, -101, 0, 5)
+executsButton.BackgroundColor3 = COLOR_OFF
+executsButton.BorderSizePixel = 0
+executsButton.Text = "E"
+executsButton.TextColor3 = WHITE
+executsButton.Font = Enum.Font.GothamBold
+executsButton.TextSize = 12
+executsButton.ZIndex = 2
+executsButton.Parent = frame
+addCorner(executsButton, 4)
 
 local invisibleExpandBtn = Instance.new("TextButton")
 invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
@@ -322,6 +347,37 @@ panelTitle.LayoutOrder = 0
 panelTitle.ZIndex = 6
 panelTitle.Parent = servicePanel
 
+local executsPanel = Instance.new("ScrollingFrame")
+executsPanel.Size = UDim2.new(1, -12, 0, 110)
+executsPanel.Position = UDim2.new(0, 6, 0, 30)
+executsPanel.BackgroundColor3 = FRAME_BG
+executsPanel.BackgroundTransparency = 0.1
+executsPanel.BorderSizePixel = 0
+executsPanel.ScrollBarThickness = 4
+executsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+executsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
+executsPanel.Visible = false
+executsPanel.ZIndex = 5
+executsPanel.Parent = frame
+addCorner(executsPanel, 6)
+
+local executsLayout = Instance.new("UIListLayout")
+executsLayout.Padding = UDim.new(0, 3)
+executsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+executsLayout.Parent = executsPanel
+
+local executsTitle = Instance.new("TextLabel")
+executsTitle.Size = UDim2.new(1, -8, 0, 16)
+executsTitle.BackgroundTransparency = 1
+executsTitle.Text = "Online with script:"
+executsTitle.TextColor3 = WHITE
+executsTitle.Font = Enum.Font.GothamBold
+executsTitle.TextSize = 10
+executsTitle.TextXAlignment = Enum.TextXAlignment.Left
+executsTitle.LayoutOrder = 0
+executsTitle.ZIndex = 6
+executsTitle.Parent = executsPanel
+
 local unreadBadge = Instance.new("Frame")
 unreadBadge.Size = UDim2.new(0, 16, 0, 16)
 unreadBadge.Position = UDim2.new(1, -18, 1, -18)
@@ -345,6 +401,7 @@ unreadLabel.Parent = unreadBadge
 local unreadCount = 0
 local isMinimized = false
 local isLineMode = false
+local currentPanel = nil
 
 local function updateUnreadBadge()
     if unreadCount <= 0 then
@@ -410,7 +467,7 @@ local function showBillboard(plr)
     local bb = Instance.new("BillboardGui")
     bb.Name = "HerobrineTyping"
     bb.Adornee = head
-    bb.Size = UDim2.new(0, 120, 0, 24)
+    bb.Size = UDim2.new(0, 110, 0, 22)
     bb.StudsOffset = Vector3.new(0, 2.6, 0)
     bb.AlwaysOnTop = true
     bb.Parent = screenGui
@@ -475,10 +532,7 @@ local function showBubble(plr, text)
     local measured = TextService:GetTextSize(text, textSize, Enum.Font.GothamMedium, Vector2.new(wrapWidth, 1000))
     local bw = math.min(maxWidth, math.ceil(measured.X) + paddingX)
     local bh = math.ceil(measured.Y) + paddingY
-
-    if measured.X > wrapWidth then
-        bw = maxWidth
-    end
+    if measured.X > wrapWidth then bw = maxWidth end
 
     local bb = Instance.new("BillboardGui")
     bb.Name = "HerobrineBubble"
@@ -533,7 +587,7 @@ local function refreshTyping()
     for userId, expire in pairs(typingUntil) do
         local plr = Players:GetPlayerByUserId(userId)
         if plr and expire > now then
-            table.insert(names, plr.DisplayName .. " (@" .. plr.Name .. ")")
+            table.insert(names, plr.DisplayName)
             showBillboard(plr)
         else
             typingUntil[userId] = nil
@@ -642,9 +696,221 @@ for i, relay in ipairs(RELAYS) do
 end
 refreshServiceButtons()
 
-serviceButton.Activated:Connect(function()
-    servicePanel.Visible = not servicePanel.Visible
-end)
+local function closeDetail()
+    local d = screenGui:FindFirstChild("HBPlayerDetail")
+    if d then d:Destroy() end
+end
+
+local function joinServer(info)
+    local placeId = tonumber(info and info.placeId)
+    local jobId = tostring((info and info.jobId) or "")
+    if not placeId or jobId == "" or jobId == "unknown" then
+        addLine("[System] Can't join: server id missing", Color3.fromRGB(255, 180, 120))
+        return
+    end
+    if placeId == game.PlaceId and jobId == tostring(game.JobId) then
+        addLine("[System] You are already here", Color3.fromRGB(255, 180, 120))
+        return
+    end
+    addLine("[System] Joining " .. tostring(info.name or "player") .. "...", Color3.fromRGB(180, 255, 180))
+    local ok = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, jobId, player)
+    end)
+    if not ok then
+        addLine("[System] Teleport failed", Color3.fromRGB(255, 120, 120))
+    end
+end
+
+local function openDetail(userId, info)
+    closeDetail()
+    local win = Instance.new("Frame")
+    win.Name = "HBPlayerDetail"
+    win.Size = UDim2.new(0, 260, 0, 150)
+    win.AnchorPoint = Vector2.new(0.5, 0.5)
+    win.Position = UDim2.new(0.5, 0, 0.6, 0)
+    win.BackgroundColor3 = FRAME_BG
+    win.BackgroundTransparency = 0.1
+    win.BorderSizePixel = 0
+    win.Active = true
+    win.Parent = screenGui
+    Instance.new("UIDragDetector", win)
+    addCorner(win, 8)
+    addStroke(win, 3)
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 20, 0, 20)
+    close.Position = UDim2.new(1, -26, 0, 5)
+    close.BackgroundColor3 = COLOR_OFF
+    close.BorderSizePixel = 0
+    close.Text = "-"
+    close.TextColor3 = WHITE
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 12
+    close.Parent = win
+    addCorner(close, 4)
+    close.Activated:Connect(closeDetail)
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Size = UDim2.new(1, -40, 0, 22)
+    nameLbl.Position = UDim2.new(0, 8, 0, 6)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Text = "@" .. tostring(info.name or "?")
+    nameLbl.TextColor3 = WHITE
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextSize = 14
+    nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.Parent = win
+
+    local idBox = Instance.new("TextLabel")
+    idBox.Size = UDim2.new(1, -16, 0, 44)
+    idBox.Position = UDim2.new(0, 8, 0, 32)
+    idBox.BackgroundColor3 = INPUT_BG
+    idBox.BorderSizePixel = 0
+    idBox.Text = tostring(info.jobId or "unknown")
+    idBox.TextColor3 = WHITE
+    idBox.Font = Enum.Font.Code
+    idBox.TextSize = 11
+    idBox.TextWrapped = true
+    idBox.Parent = win
+    addCorner(idBox, 6)
+    addStroke(idBox, 1.5)
+
+    local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
+
+    local copyBtn = Instance.new("TextButton")
+    copyBtn.Size = UDim2.new(0, 120, 0, 28)
+    copyBtn.Position = UDim2.new(0, 8, 1, -36)
+    copyBtn.BackgroundColor3 = COLOR_COPY
+    copyBtn.BorderSizePixel = 0
+    copyBtn.Text = "Copy server id"
+    copyBtn.TextColor3 = WHITE
+    copyBtn.Font = Enum.Font.GothamBold
+    copyBtn.TextSize = 11
+    copyBtn.Parent = win
+    addCorner(copyBtn, 6)
+    copyBtn.Activated:Connect(function()
+        local ok = setClip(info.jobId or "")
+        copyBtn.Text = ok and "Copied!" or "No clipboard"
+        task.delay(1.2, function()
+            if copyBtn.Parent then copyBtn.Text = "Copy server id" end
+        end)
+    end)
+
+    local joinBtn = Instance.new("TextButton")
+    joinBtn.Size = UDim2.new(0, 100, 0, 28)
+    joinBtn.Position = UDim2.new(1, -108, 1, -36)
+    joinBtn.BackgroundColor3 = same and Color3.fromRGB(70, 70, 90) or COLOR_JOIN
+    joinBtn.BorderSizePixel = 0
+    joinBtn.Text = same and "Here" or "Join"
+    joinBtn.TextColor3 = WHITE
+    joinBtn.Font = Enum.Font.GothamBold
+    joinBtn.TextSize = 12
+    joinBtn.Parent = win
+    addCorner(joinBtn, 6)
+    joinBtn.Activated:Connect(function()
+        joinServer(info)
+    end)
+end
+
+local function refreshExecuts()
+    for _, child in ipairs(executsPanel:GetChildren()) do
+        if child:IsA("TextButton") or (child:IsA("TextLabel") and child ~= executsTitle) then
+            child:Destroy()
+        end
+    end
+
+    local now = os.clock()
+    local list = {}
+    for userId, info in pairs(presence) do
+        if userId ~= player.UserId and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
+            table.insert(list, {userId = userId, info = info})
+        end
+    end
+    table.sort(list, function(a, b)
+        local as = tostring(a.info.placeId or "") .. tostring(a.info.jobId or "")
+        local bs = tostring(b.info.placeId or "") .. tostring(b.info.jobId or "")
+        if as ~= bs then return as < bs end
+        return tostring(a.info.name or ""):lower() < tostring(b.info.name or ""):lower()
+    end)
+
+    if #list == 0 then
+        local empty = Instance.new("TextLabel")
+        empty.Size = UDim2.new(1, -8, 0, 18)
+        empty.BackgroundTransparency = 1
+        empty.Text = "Nobody online right now"
+        empty.TextColor3 = Color3.fromRGB(180, 180, 180)
+        empty.Font = Enum.Font.Gotham
+        empty.TextSize = 11
+        empty.TextXAlignment = Enum.TextXAlignment.Left
+        empty.LayoutOrder = 1
+        empty.ZIndex = 6
+        empty.Parent = executsPanel
+        return
+    end
+
+    for i, entry in ipairs(list) do
+        local info = entry.info
+        local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -8, 0, 38)
+        row.BackgroundColor3 = COLOR_OFF
+        row.BackgroundTransparency = same and 0.55 or 0.25
+        row.BorderSizePixel = 0
+        row.Text = ""
+        row.LayoutOrder = i
+        row.ZIndex = 6
+        row.Parent = executsPanel
+        addCorner(row, 6)
+        addStroke(row, 1.5)
+
+        local nLbl = Instance.new("TextLabel")
+        nLbl.Size = UDim2.new(1, -12, 0, 18)
+        nLbl.Position = UDim2.new(0, 6, 0, 3)
+        nLbl.BackgroundTransparency = 1
+        nLbl.Text = tostring(info.name or "?") .. (same and "  (same server)" or "")
+        nLbl.TextColor3 = WHITE
+        nLbl.Font = Enum.Font.GothamBold
+        nLbl.TextSize = 12
+        nLbl.TextXAlignment = Enum.TextXAlignment.Left
+        nLbl.ZIndex = 7
+        nLbl.Parent = row
+
+        local jLbl = Instance.new("TextLabel")
+        jLbl.Size = UDim2.new(1, -12, 0, 14)
+        jLbl.Position = UDim2.new(0, 6, 0, 20)
+        jLbl.BackgroundTransparency = 1
+        jLbl.Text = tostring(info.jobId or "unknown")
+        jLbl.TextColor3 = Color3.fromRGB(180, 180, 180)
+        jLbl.Font = Enum.Font.Code
+        jLbl.TextSize = 10
+        jLbl.TextXAlignment = Enum.TextXAlignment.Left
+        jLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        jLbl.ZIndex = 7
+        jLbl.Parent = row
+
+        row.Activated:Connect(function()
+            openDetail(entry.userId, info)
+        end)
+    end
+end
+
+local function togglePanel(name)
+    if currentPanel == name then
+        currentPanel = nil
+    else
+        currentPanel = name
+    end
+
+    servicePanel.Visible = (currentPanel == "service")
+    executsPanel.Visible = (currentPanel == "executs")
+
+    if currentPanel == "executs" then
+        refreshExecuts()
+    end
+end
+
+serviceButton.Activated:Connect(function() togglePanel("service") end)
+executsButton.Activated:Connect(function() togglePanel("executs") end)
 
 local function publish(payload)
     if not httpRequest then return end
@@ -683,8 +949,22 @@ local function handle(raw)
     end
     seen[data.id] = true
 
+    if data.t == "presence" then
+        presence[data.u] = {
+            name = data.n or "?",
+            displayName = data.dn or data.n or "?",
+            placeId = data.p,
+            jobId = data.j,
+            lastSeen = os.clock()
+        }
+        if executsPanel.Visible then
+            refreshExecuts()
+        end
+        return
+    end
+
     local sender = Players:GetPlayerByUserId(data.u)
-    if not sender then return end
+    local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
 
     if data.t == "typing" then
         typingUntil[data.u] = os.clock() + TYPING_EXPIRE
@@ -697,8 +977,8 @@ local function handle(raw)
         removeBillboard(data.u)
         refreshTyping()
         local text = data.m:sub(1, MAX_LEN)
-        addLine(sender.DisplayName .. " (@" .. sender.Name .. "): " .. text)
-        showBubble(sender, text)
+        addLine(displayName .. ": " .. text)
+        if sender then showBubble(sender, text) end
 
         if not frame.Visible or isMinimized then
             unreadCount = unreadCount + 1
@@ -799,6 +1079,36 @@ for _, relay in ipairs(RELAYS) do
     runRelay(relay)
 end
 
+task.spawn(function()
+    while running do
+        local jobId = game.JobId
+        if jobId == nil or jobId == "" then jobId = "unknown" end
+        publish({
+            t = "presence",
+            n = player.Name,
+            dn = player.DisplayName,
+            p = game.PlaceId,
+            j = jobId,
+        })
+        task.wait(PRESENCE_INTERVAL)
+    end
+end)
+
+task.spawn(function()
+    while running do
+        local now = os.clock()
+        for userId, info in pairs(presence) do
+            if now - info.lastSeen > PRESENCE_EXPIRE then
+                presence[userId] = nil
+            end
+        end
+        if executsPanel.Visible then
+            refreshExecuts()
+        end
+        task.wait(5)
+    end
+end)
+
 local originalSize = frame.Size
 local lineModeSize = UDim2.new(0, 240, 0, 56)
 local originalTitle = title.Text
@@ -822,13 +1132,15 @@ local function applyLineMode()
         logBox.Visible = false
         statusLabel.Visible = false
         servicePanel.Visible = false
+        executsPanel.Visible = false
         serviceButton.Visible = false
+        executsButton.Visible = false
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 4)
         lineModeBtn.Position = UDim2.new(1, -51, 0, 4)
         title.Position = UDim2.new(0, 6, 0, 4)
-        title.Size = UDim2.new(1, -82, 0, 20)
+        title.Size = UDim2.new(1, -58, 0, 20)
         inputBox.Position = UDim2.new(0, 6, 0, 28)
         sendButton.Position = UDim2.new(1, -62, 0, 28)
         animateFrameSize(lineModeSize)
@@ -836,12 +1148,15 @@ local function applyLineMode()
         logBox.Visible = true
         statusLabel.Visible = true
         serviceButton.Visible = true
+        executsButton.Visible = true
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
         lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
+        serviceButton.Position = UDim2.new(1, -76, 0, 5)
+        executsButton.Position = UDim2.new(1, -101, 0, 5)
         title.Position = UDim2.new(0, 6, 0, 0)
-        title.Size = UDim2.new(1, -82, 0, 28)
+        title.Size = UDim2.new(1, -104, 0, 28)
         inputBox.Position = UDim2.new(0, 6, 0, 144)
         sendButton.Position = UDim2.new(1, -62, 0, 144)
         animateFrameSize(originalSize)
@@ -864,9 +1179,12 @@ local function toggleMinimize()
         sendButton.Visible = false
         statusLabel.Visible = false
         servicePanel.Visible = false
+        executsPanel.Visible = false
         serviceButton.Visible = false
+        executsButton.Visible = false
         minimizeBtn.Visible = false
         lineModeBtn.Visible = false
+        closeDetail()
 
         animateFrameSize(UDim2.new(0, 60, 0, 30))
 
@@ -878,6 +1196,7 @@ local function toggleMinimize()
         minimizeBtn.Visible = true
         lineModeBtn.Visible = true
         serviceButton.Visible = true
+        executsButton.Visible = true
 
         title.Text = originalTitle
         title.TextSize = 18
@@ -890,7 +1209,9 @@ local function toggleMinimize()
         else
             minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
             lineModeBtn.Position = UDim2.new(1, -51, 0, 5)
-            title.Size = UDim2.new(1, -82, 0, 28)
+            serviceButton.Position = UDim2.new(1, -76, 0, 5)
+            executsButton.Position = UDim2.new(1, -101, 0, 5)
+            title.Size = UDim2.new(1, -104, 0, 28)
             title.Position = UDim2.new(0, 6, 0, 0)
             logBox.Visible = true
             inputBox.Visible = true
@@ -936,7 +1257,7 @@ local function sendMessage()
     inputBox.Text = ""
     lastTypingSent = 0
     addLine("You: " .. text, Color3.fromRGB(210, 190, 255))
-    publish({t = "msg", m = text})
+    publish({t = "msg", m = text, n = player.Name, dn = player.DisplayName})
     showBubble(player, text)
 end
 
@@ -957,9 +1278,8 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "FE Chat GUI",
-    Text = "version V2.5",
+    Text = "version V3.0",
     Icon = content,
     Duration = 7
 })
-
 toggleMinimize()
