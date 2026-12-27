@@ -56,24 +56,28 @@ local function updateTopic()
 end
 updateTopic()
 
-local LISTEN_TOPICS = GLOBAL_TOPIC .. "," .. getLocalTopic()
-
 local function currentChannel()
     return isGlobal and "global" or "local"
 end
 
 local httpRequest = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
 
+local WS = WebSocket
+if not WS and websocket then WS = websocket end
+if not WS and syn and syn.websocket then WS = syn.websocket end
+local hasWebSocket = (WS and WS.connect) and true or false
+
 local old = playerGui:FindFirstChild("HerobrineFEChat")
 if old then old:Destroy() end
 
 local running = true
 local sockets = {}
-local hasWebSocket = (WebSocket and WebSocket.connect) and true or false
 local seen = {}
 local typingUntil = {}
 local billboards = {}
 local presence = {}
+local sinceByName = {}
+local pollIndex = 1
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -894,6 +898,7 @@ local function openDetail(userId, info)
     idBox.TextWrapped = true
     idBox.Parent = win
     addCorner(idBox, 6)
+    addStroke(idBox, 1.5)
 
     local same = tostring(info.jobId) == tostring(game.JobId) and tonumber(info.placeId) == game.PlaceId
 
@@ -1031,90 +1036,136 @@ end
 serviceButton.Activated:Connect(function() togglePanel("service") end)
 executsButton.Activated:Connect(function() togglePanel("executs") end)
 
-local function publish(payload, targetTopic)
-    if not httpRequest then return end
-    targetTopic = targetTopic or topic
-    payload.v = 1
-    payload.u = player.UserId
-    payload.id = HttpService:GenerateGUID(false)
-    local body = HttpService:JSONEncode(payload)
+local function responseText(res)
+    if type(res) == "string" then return res end
+    if type(res) ~= "table" then return nil end
+    return res.Body or res.body or res.Data or res.data or res.Response or res.response
+end
 
+local function responseCode(res)
+    if type(res) ~= "table" then return 0 end
+    return tonumber(res.StatusCode or res.statusCode or res.Status or res.status or 0) or 0
+end
+
+local function publishTo(targetTopic, payload)
+    local body = HttpService:JSONEncode(payload)
     for _, relay in ipairs(RELAYS) do
         if relay.enabled then
+            local url = relay.http .. "/" .. targetTopic
             task.spawn(function()
-                pcall(httpRequest, {
-                    Url = relay.http .. "/" .. targetTopic,
-                    Method = "POST",
-                    Headers = {["Content-Type"] = "text/plain"},
-                    Body = body,
-                })
+                pcall(function()
+                    if httpRequest then
+                        local res = httpRequest({
+                            Url = url,
+                            Method = "POST",
+                            Headers = {
+                                ["Content-Type"] = "text/plain",
+                                ["User-Agent"] = "Mozilla/5.0",
+                            },
+                            Body = body,
+                        })
+                        if responseCode(res) >= 400 then
+                            httpRequest({
+                                Url = url,
+                                Method = "POST",
+                                Headers = {
+                                    ["Content-Type"] = "application/json",
+                                    ["User-Agent"] = "Mozilla/5.0",
+                                },
+                                Body = HttpService:JSONEncode({topic = targetTopic, message = body}),
+                            })
+                        end
+                    else
+                        game:HttpGet(url .. "?message=" .. HttpService:UrlEncode(body))
+                    end
+                end)
             end)
         end
     end
 end
 
-local seenCount = 0
-local function handle(raw, rawTopic)
-    local ok, data = pcall(function()
-        return HttpService:JSONDecode(raw)
-    end)
-    if not ok or type(data) ~= "table" or data.v ~= 1 then return end
-    if type(data.u) ~= "number" or data.u == player.UserId then return end
-    if type(data.id) ~= "string" or seen[data.id] then return end
-
-    seenCount = seenCount + 1
-    if seenCount > 1000 then
-        seen = {}
-        seenCount = 0
+local function publish(payload, targetTopic)
+    targetTopic = targetTopic or topic
+    payload.c = payload.c or (targetTopic == GLOBAL_TOPIC and "global" or "local")
+    if targetTopic == GLOBAL_TOPIC then
+        payload.c = "global"
+    elseif not payload.c then
+        payload.c = "local"
     end
-    seen[data.id] = true
+    publishTo(targetTopic, payload)
+end
 
-    if data.t == "presence" then
-        local wasNew = not presence[data.u] or (os.clock() - (presence[data.u].lastSeen or 0) > PRESENCE_EXPIRE)
-        presence[data.u] = {
-            name = data.n or "?",
-            displayName = data.dn or data.n or "?",
-            placeId = data.p,
-            jobId = data.j,
-            lastSeen = os.clock()
-        }
+local function processPayload(data, rawTopic)
+    if type(data) ~= "table" then return end
+    local id = data.id
+    if id ~= nil then
+        id = tostring(id)
+        if seen[id] then return end
+        seen[id] = os.clock()
+    end
 
-        if wasNew then
-            local friend = isFriend(data.u)
-            local nick = tostring(data.n or "?")
-            local notifyText = friend
-                and ('chat notify service: friend join "' .. nick .. '"')
-                or ('chat notify service: player join "' .. nick .. '"')
-            local notifyColor = friend and COLOR_NOTIFY_FRIEND or COLOR_NOTIFY_PLAYER
+    local uid = tonumber(data.u)
+    local name = tostring(data.n or "?")
+    local msg = tostring(data.m or "")
+    local typ = data.t
 
-            if frame.Visible and not isMinimized then
-                addLine(currentChannel(), notifyText, notifyColor)
-            else
-                addNotify(notifyText, notifyColor, true)
-            end
+    local channel = data.c
+    if channel ~= "global" and channel ~= "local" then
+        if rawTopic == GLOBAL_TOPIC then
+            channel = "global"
+        else
+            channel = "local"
         end
+    end
 
-        if executsPanel.Visible then
-            refreshExecuts()
+    if typ == "presence" then
+        if uid and uid ~= player.UserId then
+            local wasNew = not presence[uid] or (os.clock() - (presence[uid].lastSeen or 0) > PRESENCE_EXPIRE)
+            presence[uid] = {
+                userId = uid,
+                name = name,
+                displayName = tostring(data.d or data.dn or name),
+                placeId = tonumber(data.p),
+                jobId = tostring(data.j or ""),
+                gameName = tostring(data.g or "Unknown"),
+                lastSeen = os.clock(),
+            }
+
+            if wasNew then
+                local friend = isFriend(uid)
+                local notifyText = friend
+                    and ('chat notify service: friend join "' .. name .. '"')
+                    or ('chat notify service: player join "' .. name .. '"')
+                local notifyColor = friend and COLOR_NOTIFY_FRIEND or COLOR_NOTIFY_PLAYER
+
+                if frame.Visible and not isMinimized then
+                    addLine(currentChannel(), notifyText, notifyColor)
+                else
+                    addNotify(notifyText, notifyColor, true)
+                end
+            end
+
+            if executsPanel.Visible then
+                refreshExecuts()
+            end
         end
         return
     end
 
-    local sender = Players:GetPlayerByUserId(data.u)
-    local displayName = (sender and sender.DisplayName) or (data.dn or data.n or ("User" .. tostring(data.u)))
-    local channel = (rawTopic == GLOBAL_TOPIC) and "global" or "local"
+    if typ == "typing" then
+        if uid and uid ~= player.UserId then
+            typingUntil[uid] = {expire = os.clock() + TYPING_EXPIRE, channel = channel}
+            refreshTyping()
+        end
+        return
+    end
 
-    if data.t == "typing" then
-        typingUntil[data.u] = {expire = os.clock() + TYPING_EXPIRE, channel = channel}
-        refreshTyping()
-    elseif data.t == "stop" then
-        typingUntil[data.u] = nil
-        refreshTyping()
-    elseif data.t == "msg" and type(data.m) == "string" then
-        typingUntil[data.u] = nil
-        refreshTyping()
+    if typ == "msg" and msg ~= "" then
+        if uid == player.UserId then return end
+        local sender = Players:GetPlayerByUserId(uid)
+        local displayName = (sender and sender.DisplayName) or tostring(data.d or data.dn or name)
+        local text = msg:sub(1, MAX_LEN)
 
-        local text = data.m:sub(1, MAX_LEN)
         addLine(channel, displayName .. ": " .. text)
 
         local isCurrent = channel == currentChannel()
@@ -1144,97 +1195,190 @@ local function handle(raw, rawTopic)
     end
 end
 
-local function listenWebSocket(relay)
-    local ok, ws = pcall(WebSocket.connect, relay.ws .. "/" .. LISTEN_TOPICS .. "/ws")
-    if not ok or not ws then return false end
-    sockets[relay.name] = ws
+local function processEnvelope(data, rawTopic)
+    if type(data) ~= "table" then return nil end
+    if data.event == "keepalive" or data.event == "open" then return nil end
 
-    local alive = true
-    local lastSeen = os.clock()
-
-    ws.OnMessage:Connect(function(message)
-        lastSeen = os.clock()
-        local ok2, event = pcall(function()
-            return HttpService:JSONDecode(message)
-        end)
-        if ok2 and type(event) == "table" and event.event == "message" and type(event.message) == "string" then
-            handle(event.message, event.topic)
+    if data.event == "message" then
+        local cursor = data.id and tostring(data.id) or nil
+        local inner = data.message
+        if type(inner) == "string" then
+            local ok, decoded = pcall(function()
+                return HttpService:JSONDecode(inner)
+            end)
+            if ok and type(decoded) == "table" then
+                processPayload(decoded, data.topic or rawTopic)
+            end
+        elseif type(inner) == "table" then
+            processPayload(inner, data.topic or rawTopic)
         end
-    end)
-
-    pcall(function()
-        ws.OnClose:Connect(function() alive = false end)
-    end)
-
-    setConnected(relay, true)
-
-    while running and alive and relay.enabled and os.clock() - lastSeen < 120 do
-        task.wait(2)
+        return cursor
     end
 
-    pcall(function() ws:Close() end)
-    sockets[relay.name] = nil
-    setConnected(relay, false)
-    return true
+    if data.t ~= nil then
+        processPayload(data, data.topic or rawTopic)
+    end
+    return nil
 end
 
-local function pollOnce(relay)
-    if not httpRequest then return end
-    relay.since = relay.since or tostring(os.time() - 2)
-
-    local ok, res = pcall(httpRequest, {
-        Url = relay.http .. "/" .. LISTEN_TOPICS .. "/json?poll=1&since=" .. relay.since,
-        Method = "GET",
-    })
-
-    local status = ok and type(res) == "table" and tonumber(res.StatusCode)
-    if not ok or type(res) ~= "table" or (status and status >= 400) or not res.Body then
-        setConnected(relay, false)
-        return
-    end
-
-    setConnected(relay, true)
-    for line in tostring(res.Body):gmatch("[^\r\n]+") do
-        local ok2, event = pcall(function()
-            return HttpService:JSONDecode(line)
-        end)
-        if ok2 and type(event) == "table" and event.event == "message" then
-            if type(event.id) == "string" then relay.since = event.id end
-            if type(event.message) == "string" then handle(event.message, event.topic) end
-        end
-    end
+local function ingestRaw(raw, rawTopic)
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not ok or type(data) ~= "table" then return nil end
+    return processEnvelope(data, rawTopic)
 end
 
-local function runRelay(relay)
+local function consumeBody(body, rawTopic)
+    if type(body) ~= "string" or body == "" then return nil end
+    local cursor = nil
+
+    local function take(item)
+        local c = nil
+        if type(item) == "table" then
+            c = processEnvelope(item, rawTopic)
+        elseif type(item) == "string" then
+            c = ingestRaw(item, rawTopic)
+        end
+        if c then cursor = c end
+    end
+
+    local trimmed = body:match("^%s*(.-)%s*$")
+    if trimmed:sub(1, 1) == "[" then
+        local ok, arr = pcall(function()
+            return HttpService:JSONDecode(trimmed)
+        end)
+        if ok and type(arr) == "table" then
+            for _, item in ipairs(arr) do take(item) end
+            return cursor
+        end
+    end
+
+    for line in body:gmatch("[^\r\n]+") do
+        take(line)
+    end
+    return cursor
+end
+
+local LISTEN_TOPICS = GLOBAL_TOPIC .. "," .. getLocalTopic()
+
+local function pollRelay(relay)
+    if not relay.enabled then return end
+    local since = sinceByName[relay.name] or "20s"
+    local url = relay.http .. "/" .. LISTEN_TOPICS .. "/json?poll=1&since=" .. since
+    local body = nil
+    local ok = pcall(function()
+        if httpRequest then
+            local res = httpRequest({
+                Url = url,
+                Method = "GET",
+                Headers = {["User-Agent"] = "Mozilla/5.0"},
+            })
+            body = responseText(res)
+        else
+            body = game:HttpGet(url)
+        end
+    end)
+    if not ok then return end
+    local cursor = consumeBody(body, nil)
+    if cursor then sinceByName[relay.name] = cursor end
+end
+
+local function connectSignal(signal, fn)
+    if signal == nil then return false end
+    local ok = pcall(function() signal:Connect(fn) end)
+    if ok then return true end
+    ok = pcall(function() signal(fn) end)
+    return ok
+end
+
+local function connectRelay(relay)
+    if not running or not relay.enabled or not hasWebSocket then return end
+    if sockets[relay.name] or relay.wsConnecting then return end
+    relay.wsConnecting = true
+
     task.spawn(function()
-        local wsFails = 0
-        local pollRounds = 0
+        local url = relay.ws .. "/" .. LISTEN_TOPICS .. "/ws?since=20s"
+        local ok, ws = pcall(function()
+            return WS.connect(url)
+        end)
+        relay.wsConnecting = false
+        if not ok or not ws or not relay.enabled then return end
 
-        while running do
-            if not relay.enabled then
-                setConnected(relay, false)
-                relay.since = nil
-                task.wait(1)
-            elseif hasWebSocket and wsFails < 3 then
-                if listenWebSocket(relay) then wsFails = 0 else wsFails = wsFails + 1 end
-                task.wait(3)
-            else
-                pollOnce(relay)
-                pollRounds = pollRounds + 1
-                if pollRounds >= 20 then
-                    pollRounds = 0
-                    wsFails = 0
-                end
-                task.wait(3)
+        sockets[relay.name] = ws
+        setConnected(relay, true)
+
+        local function onMsg(msg)
+            if type(msg) == "table" then
+                local c = processEnvelope(msg, msg.topic)
+                if c then sinceByName[relay.name] = c end
+            elseif type(msg) == "string" then
+                local c = consumeBody(msg, nil)
+                if not c then c = ingestRaw(msg, nil) end
+                if c then sinceByName[relay.name] = c end
             end
         end
+
+        connectSignal(ws.OnMessage, onMsg)
+        connectSignal(ws.onmessage, onMsg)
+        pcall(function() ws:Connect("message", onMsg) end)
+
+        local function onClose()
+            if sockets[relay.name] == ws then sockets[relay.name] = nil end
+            setConnected(relay, false)
+            task.delay(3, function()
+                if running and relay.enabled then connectRelay(relay) end
+            end)
+        end
+
+        connectSignal(ws.OnClose, onClose)
+        connectSignal(ws.onclose, onClose)
     end)
 end
 
 updateStatus()
 for _, relay in ipairs(RELAYS) do
-    runRelay(relay)
+    connectRelay(relay)
 end
+
+task.spawn(function()
+    while running do
+        local enabled = {}
+        for _, relay in ipairs(RELAYS) do
+            if relay.enabled then table.insert(enabled, relay) end
+        end
+        if #enabled > 0 then
+            local relay = enabled[((pollIndex - 1) % #enabled) + 1]
+            pollIndex = pollIndex + 1
+            pollRelay(relay)
+        end
+        task.wait(2.5)
+    end
+end)
+
+task.spawn(function()
+    while running do
+        task.wait(15)
+        for _, relay in ipairs(RELAYS) do
+            if relay.enabled and not sockets[relay.name] and not relay.wsConnecting then
+                connectRelay(relay)
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while running do
+        task.wait(180)
+        local now = os.clock()
+        for id, t0 in pairs(seen) do
+            if type(t0) == "number" and now - t0 > 600 then
+                seen[id] = nil
+            end
+        end
+    end
+end)
 
 task.spawn(function()
     while running do
@@ -1243,9 +1387,10 @@ task.spawn(function()
         publish({
             t = "presence",
             n = player.Name,
-            dn = player.DisplayName,
+            d = player.DisplayName,
             p = game.PlaceId,
             j = jobId,
+            g = tostring(game.Name or "Unknown"),
         }, GLOBAL_TOPIC)
         task.wait(PRESENCE_INTERVAL)
     end
@@ -1255,7 +1400,7 @@ task.spawn(function()
     while running do
         local now = os.clock()
         for userId, info in pairs(presence) do
-            if now - info.lastSeen > PRESENCE_EXPIRE then
+            if now - (info.lastSeen or 0) > PRESENCE_EXPIRE then
                 presence[userId] = nil
             end
         end
@@ -1405,7 +1550,7 @@ invisibleExpandBtn.MouseButton1Click:Connect(function()
 end)
 
 modeButton.MouseButton1Click:Connect(function()
-    publish({t = "stop"})
+    publish({t = "stop"}, topic)
     isGlobal = not isGlobal
     updateTopic()
 
@@ -1440,7 +1585,7 @@ local function sendMessage()
         t = "msg",
         m = text,
         n = player.Name,
-        dn = player.DisplayName,
+        d = player.DisplayName,
     })
     showBubble(player, text)
 end
@@ -1462,7 +1607,7 @@ local content, isReady = Players:GetUserThumbnailAsync(userId, thumbType, thumbS
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "FE Chat GUI",
-    Text = "version V5.0",
+    Text = "version V5.5",
     Icon = content,
     Duration = 7
 })
