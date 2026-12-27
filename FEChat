@@ -13,6 +13,8 @@ local playerGui = player:WaitForChild("PlayerGui")
 local RELAYS = {
     {name = "ntfy.sh", http = "https://ntfy.sh", ws = "wss://ntfy.sh", enabled = true},
     {name = "envs.net", http = "https://ntfy.envs.net", ws = "wss://ntfy.envs.net", enabled = true},
+    {name = "tedomum", http = "https://ntfy.tedomum.net", ws = "wss://ntfy.tedomum.net", enabled = true},
+    {name = "adminforge", http = "https://ntfy.adminforge.de", ws = "wss://ntfy.adminforge.de", enabled = true},
 }
 
 local GLOBAL_TOPIC = "hbfe-global"
@@ -1086,11 +1088,10 @@ end
 
 local function publish(payload, targetTopic)
     targetTopic = targetTopic or topic
-    payload.c = payload.c or (targetTopic == GLOBAL_TOPIC and "global" or "local")
     if targetTopic == GLOBAL_TOPIC then
         payload.c = "global"
-    elseif not payload.c then
-        payload.c = "local"
+    else
+        payload.c = payload.c or "local"
     end
     publishTo(targetTopic, payload)
 end
