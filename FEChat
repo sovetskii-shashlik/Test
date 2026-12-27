@@ -2,10 +2,9 @@
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
 local TeleportService = game:GetService("TeleportService")
+local StarterGui = game:GetService("StarterGui")
 local MarketplaceService = game:GetService("MarketplaceService")
 
 local player = Players.LocalPlayer
@@ -24,7 +23,7 @@ local MAX_LINES = 100
 local TYPING_RESEND = 3
 local TYPING_EXPIRE = 6
 local PRESENCE_INTERVAL = 12
-local PRESENCE_EXPIRE = 25
+local PRESENCE_EXPIRE = 40
 local NOTIFY_TIME = 5
 
 local WHITE = Color3.fromRGB(255, 255, 255)
@@ -42,6 +41,8 @@ local COLOR_NOTIFY_GLOBAL = Color3.fromRGB(100, 160, 255)
 local COLOR_NOTIFY_FRIEND = Color3.fromRGB(120, 255, 120)
 local COLOR_NOTIFY_PLAYER = Color3.fromRGB(200, 200, 200)
 
+local DEFAULT_COLOR = FRAME_BG
+
 local isGlobal = false
 local CURRENT_GAME_NAME = tostring(game.Name or "Unknown")
 
@@ -53,10 +54,14 @@ local function getLocalTopic()
     return "hbfe-local-" .. tostring(job):gsub("[^%w_%-]", "")
 end
 
-local topic = getLocalTopic()
+local currentTopic = GLOBAL_TOPIC
 
 local function updateTopic()
-    topic = isGlobal and GLOBAL_TOPIC or getLocalTopic()
+    if isGlobal then
+        currentTopic = GLOBAL_TOPIC
+    else
+        currentTopic = getLocalTopic()
+    end
 end
 updateTopic()
 
@@ -86,8 +91,8 @@ local sinceByName = {}
 local pollIndex = 1
 
 local guiSettings = {
-    transparency = 0.08,
-    color = FRAME_BG,
+    transparency = 0.3,
+    color = DEFAULT_COLOR,
     rainbow = false,
 }
 
@@ -131,6 +136,7 @@ local function isFriend(userId)
     return ok and res
 end
 
+---------------------------------------------------------------- GUI
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "HerobrineFEChat"
 screenGui.ResetOnSpawn = false
@@ -138,7 +144,7 @@ screenGui.DisplayOrder = 997
 screenGui.Parent = playerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 240, 0, 200)
+frame.Size = UDim2.new(0, 260, 0, 200)
 frame.Position = UDim2.new(0, 10, 1, -320)
 frame.BackgroundColor3 = guiSettings.color
 frame.BackgroundTransparency = guiSettings.transparency
@@ -179,7 +185,7 @@ frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
 end)
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -154, 0, 28)
+title.Size = UDim2.new(1, -196, 0, 28)
 title.Position = UDim2.new(0, 6, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "FE Chat GUI"
@@ -403,7 +409,7 @@ statusLabel.Parent = frame
 local servicePanel = Instance.new("ScrollingFrame")
 servicePanel.Size = UDim2.new(1, -12, 0, 110)
 servicePanel.Position = UDim2.new(0, 6, 0, 30)
-servicePanel.BackgroundColor3 = FRAME_BG
+servicePanel.BackgroundColor3 = guiSettings.color
 servicePanel.BackgroundTransparency = 0.1
 servicePanel.BorderSizePixel = 0
 servicePanel.ScrollBarThickness = 4
@@ -411,6 +417,7 @@ servicePanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
 servicePanel.CanvasSize = UDim2.new(0, 0, 0, 0)
 servicePanel.Visible = false
 servicePanel.ZIndex = 5
+servicePanel.Active = true
 servicePanel.Parent = frame
 addCorner(servicePanel, 6)
 
@@ -434,7 +441,7 @@ panelTitle.Parent = servicePanel
 local executsPanel = Instance.new("ScrollingFrame")
 executsPanel.Size = UDim2.new(1, -12, 0, 110)
 executsPanel.Position = UDim2.new(0, 6, 0, 30)
-executsPanel.BackgroundColor3 = FRAME_BG
+executsPanel.BackgroundColor3 = guiSettings.color
 executsPanel.BackgroundTransparency = 0.1
 executsPanel.BorderSizePixel = 0
 executsPanel.ScrollBarThickness = 4
@@ -442,6 +449,7 @@ executsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
 executsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
 executsPanel.Visible = false
 executsPanel.ZIndex = 5
+executsPanel.Active = true
 executsPanel.Parent = frame
 addCorner(executsPanel, 6)
 
@@ -465,7 +473,7 @@ executsTitle.Parent = executsPanel
 local settingsPanel = Instance.new("ScrollingFrame")
 settingsPanel.Size = UDim2.new(1, -12, 0, 110)
 settingsPanel.Position = UDim2.new(0, 6, 0, 30)
-settingsPanel.BackgroundColor3 = FRAME_BG
+settingsPanel.BackgroundColor3 = guiSettings.color
 settingsPanel.BackgroundTransparency = 0.1
 settingsPanel.BorderSizePixel = 0
 settingsPanel.ScrollBarThickness = 4
@@ -473,6 +481,7 @@ settingsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
 settingsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
 settingsPanel.Visible = false
 settingsPanel.ZIndex = 5
+settingsPanel.Active = true
 settingsPanel.Parent = frame
 addCorner(settingsPanel, 6)
 
@@ -493,102 +502,57 @@ settingsTitle.LayoutOrder = 0
 settingsTitle.ZIndex = 6
 settingsTitle.Parent = settingsPanel
 
-local avatarHolder = Instance.new("Frame")
-avatarHolder.Size = UDim2.new(1, -8, 0, 60)
-avatarHolder.BackgroundTransparency = 1
-avatarHolder.LayoutOrder = 1
-avatarHolder.Parent = settingsPanel
-
-local avatarImage = Instance.new("ImageLabel")
-avatarImage.Size = UDim2.new(0, 52, 0, 52)
-avatarImage.Position = UDim2.new(0, 2, 0, 4)
-avatarImage.BackgroundColor3 = INPUT_BG
-avatarImage.BorderSizePixel = 0
-avatarImage.ScaleType = Enum.ScaleType.Crop
-avatarImage.Parent = avatarHolder
-addCorner(avatarImage, 6)
-
-task.spawn(function()
-    local ok, img = pcall(function()
-        return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
-    end)
-    if ok and type(img) == "string" and img ~= "" then
-        avatarImage.Image = img
-    end
-end)
-
-local function infoLabel(text, order)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -8, 0, 14)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = WHITE
-    l.Font = Enum.Font.Gotham
-    l.TextSize = 10
-    l.TextWrapped = true
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.LayoutOrder = order
-    l.Parent = settingsPanel
-    return l
-end
-
-infoLabel("Username: " .. player.Name, 2)
-infoLabel("Display name: " .. tostring(player.DisplayName or player.Name), 3)
-infoLabel("Account age: " .. tostring(player.AccountAge) .. " days", 4)
-local gameLabel = infoLabel("Game: " .. CURRENT_GAME_NAME, 5)
-
-task.spawn(function()
-    local ok, info = pcall(function()
-        return MarketplaceService:GetProductInfo(game.PlaceId)
-    end)
-    if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
-        CURRENT_GAME_NAME = info.Name
-        gameLabel.Text = "Game: " .. CURRENT_GAME_NAME
-    end
-end)
-
-local transpLabel = infoLabel("Transparency: 0.08", 6)
-transpLabel.TextColor3 = Color3.fromRGB(190, 190, 190)
-
-local function createSettingButton(text, order, callback)
+local function settingRow(text, order)
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(1, -8, 0, 24)
     btn.BackgroundColor3 = COLOR_OFF
     btn.BorderSizePixel = 0
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 11
+    btn.TextXAlignment = Enum.TextXAlignment.Left
     btn.Text = text
     btn.TextColor3 = WHITE
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 11
     btn.LayoutOrder = order
+    btn.ZIndex = 6
     btn.Parent = settingsPanel
     addCorner(btn, 6)
-    btn.Activated:Connect(callback)
     return btn
 end
 
-local colorBtn = createSettingButton("Change color", 7, function() end)
-local rainbowBtn = createSettingButton("Rainbow: OFF", 8, function() end)
-local descTitle = infoLabel("Description", 9)
-descTitle.TextSize = 11
-descTitle.Font = Enum.Font.GothamBold
-local descText = infoLabel(
-    "Greetings, user of my Herobrine FE chat. My friend and I decided to create a universal chat for exploiters — where you can communicate with other exploiters, including your friends. | Brought to you by the creators: Rays-Detectiv + Shashank-Anarcho_Shashlik",
-    10
-)
-descText.TextSize = 9
-descText.TextColor3 = Color3.fromRGB(170, 170, 170)
+local colorBtn = settingRow("Color: default", 1)
+local rainbowBtn = settingRow("Rainbow: OFF", 2)
 
-local function openColorPicker()
+local function luminance(c)
+    return 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+end
+
+local function applyColor(c)
+    guiSettings.color = c
+    frame.BackgroundColor3 = c
+    servicePanel.BackgroundColor3 = c
+    executsPanel.BackgroundColor3 = c
+    settingsPanel.BackgroundColor3 = c
+    colorBtn.BackgroundColor3 = c
+
+    -- Инверсия ТОЛЬКО для кнопки Color в настройках
+    if luminance(c) > 0.6 then
+        colorBtn.TextColor3 = Color3.fromRGB(30, 30, 30)
+    else
+        colorBtn.TextColor3 = WHITE
+    end
+end
+
+colorBtn.Activated:Connect(function()
     local existing = screenGui:FindFirstChild("HBColorPicker")
     if existing then existing:Destroy() return end
 
     local win = Instance.new("Frame")
     win.Name = "HBColorPicker"
-    win.Size = UDim2.new(0, 220, 0, 260)
+    win.Size = UDim2.new(0, 220, 0, 280)
     win.AnchorPoint = Vector2.new(0.5, 0.5)
     win.Position = UDim2.new(0.5, 0, 0.5, 0)
-    win.BackgroundColor3 = FRAME_BG
-    win.BackgroundTransparency = 0.1
+    win.BackgroundColor3 = guiSettings.color
+    win.BackgroundTransparency = 0.3
     win.BorderSizePixel = 0
     win.Active = true
     win.Parent = screenGui
@@ -656,50 +620,39 @@ local function openColorPicker()
         addCorner(sw, 6)
         addStroke(sw, 1)
         sw.Activated:Connect(function()
-            guiSettings.color = col
-            frame.BackgroundColor3 = col
-            for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
-                panel.BackgroundColor3 = col
-            end
+            guiSettings.rainbow = false
+            rainbowBtn.Text = "Rainbow: OFF"
+            applyColor(col)
+            win:Destroy()
         end)
     end
-end
 
-colorBtn.Activated:Connect(openColorPicker)
-
-local transpSliderDragging = false
-local transpSliderStart = 0
-
-transpLabel.Active = true
-transpLabel.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        transpSliderDragging = true
-        transpSliderStart = input.Position.X
-    end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if not transpSliderDragging then return end
-    if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-    local delta = (input.Position.X - transpSliderStart) / 200
-    transpSliderStart = input.Position.X
-    guiSettings.transparency = math.clamp(guiSettings.transparency + delta, 0, 0.75)
-    frame.BackgroundTransparency = guiSettings.transparency
-    for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
-        panel.BackgroundTransparency = math.clamp(guiSettings.transparency + 0.05, 0, 0.75)
-    end
-    transpLabel.Text = string.format("Transparency: %.2f", guiSettings.transparency)
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        transpSliderDragging = false
-    end
+    -- Кнопка сброса на дефолт
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.Size = UDim2.new(1, -16, 0, 28)
+    resetBtn.Position = UDim2.new(0, 8, 1, -36)
+    resetBtn.BackgroundColor3 = COLOR_OFF
+    resetBtn.BorderSizePixel = 0
+    resetBtn.Text = "Reset to default"
+    resetBtn.TextColor3 = WHITE
+    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.TextSize = 12
+    resetBtn.Parent = win
+    addCorner(resetBtn, 6)
+    resetBtn.Activated:Connect(function()
+        guiSettings.rainbow = false
+        rainbowBtn.Text = "Rainbow: OFF"
+        applyColor(DEFAULT_COLOR)
+        win:Destroy()
+    end)
 end)
 
 rainbowBtn.Activated:Connect(function()
     guiSettings.rainbow = not guiSettings.rainbow
     rainbowBtn.Text = guiSettings.rainbow and "Rainbow: ON" or "Rainbow: OFF"
+    if not guiSettings.rainbow then
+        applyColor(DEFAULT_COLOR)
+    end
 end)
 
 task.spawn(function()
@@ -708,11 +661,7 @@ task.spawn(function()
         if guiSettings.rainbow then
             hue = (hue + 0.01) % 1
             local c = Color3.fromHSV(hue, 0.75, 1)
-            frame.BackgroundColor3 = c
-            borderStroke.Color = c
-            for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
-                panel.BackgroundColor3 = c
-            end
+            applyColor(c)
         end
         task.wait(0.05)
     end
@@ -985,15 +934,13 @@ end
 local function refreshTyping()
     local now = os.clock()
     local names = {}
-    for userId, info in pairs(typingUntil) do
+    for userId, expire in pairs(typingUntil) do
         local plr = Players:GetPlayerByUserId(userId)
-        if plr and info.expire > now and info.channel == currentChannel() then
+        if plr and expire > now then
             table.insert(names, plr.DisplayName)
             showBillboard(plr)
         else
-            if not plr or info.expire <= now then
-                typingUntil[userId] = nil
-            end
+            typingUntil[userId] = nil
             removeBillboard(userId)
         end
     end
@@ -1228,7 +1175,7 @@ local function refreshExecuts()
     local now = os.clock()
     local list = {}
     for userId, info in pairs(presence) do
-        if userId ~= player.UserId and now - (info.lastSeen or 0) <= PRESENCE_EXPIRE then
+        if userId ~= player.UserId and now - (info.time or 0) <= PRESENCE_EXPIRE then
             table.insert(list, {userId = userId, info = info})
         end
     end
@@ -1306,9 +1253,14 @@ local function togglePanel(name)
         currentPanel = name
     end
 
+    logBox.Visible = (currentPanel == nil)
     servicePanel.Visible = (currentPanel == "service")
     executsPanel.Visible = (currentPanel == "executs")
     settingsPanel.Visible = (currentPanel == "settings")
+
+    servicePanel.BackgroundColor3 = guiSettings.color
+    executsPanel.BackgroundColor3 = guiSettings.color
+    settingsPanel.BackgroundColor3 = guiSettings.color
 
     if currentPanel == "executs" then
         refreshExecuts()
@@ -1330,11 +1282,15 @@ local function responseCode(res)
     return tonumber(res.StatusCode or res.statusCode or res.Status or res.status or 0) or 0
 end
 
-local function publishTo(targetTopic, payload)
+local function publishTo(topic, payload)
     local body = HttpService:JSONEncode(payload)
-    for _, relay in ipairs(RELAYS) do
-        if relay.enabled then
-            local url = relay.http .. "/" .. targetTopic
+    for _, r in ipairs(RELAYS) do
+        if r.enabled then
+            local url = r.http .. "/" .. topic
+            local jsonBody = HttpService:JSONEncode({
+                topic = topic,
+                message = body,
+            })
             task.spawn(function()
                 pcall(function()
                     if httpRequest then
@@ -1355,7 +1311,7 @@ local function publishTo(targetTopic, payload)
                                     ["Content-Type"] = "application/json",
                                     ["User-Agent"] = "Mozilla/5.0",
                                 },
-                                Body = HttpService:JSONEncode({topic = targetTopic, message = body}),
+                                Body = jsonBody,
                             })
                         end
                     else
@@ -1367,17 +1323,11 @@ local function publishTo(targetTopic, payload)
     end
 end
 
-local function publish(payload, targetTopic)
-    targetTopic = targetTopic or topic
-    if targetTopic == GLOBAL_TOPIC then
-        payload.c = "global"
-    else
-        payload.c = payload.c or "local"
-    end
-    publishTo(targetTopic, payload)
+local function publish(payload)
+    publishTo(currentTopic, payload)
 end
 
-local function processPayload(data, rawTopic)
+local function processPayload(data)
     if type(data) ~= "table" then return end
     local id = data.id
     if id ~= nil then
@@ -1390,27 +1340,19 @@ local function processPayload(data, rawTopic)
     local name = tostring(data.n or "?")
     local msg = tostring(data.m or "")
     local typ = data.t
-
-    local channel = data.c
-    if channel ~= "global" and channel ~= "local" then
-        if rawTopic == GLOBAL_TOPIC then
-            channel = "global"
-        else
-            channel = "local"
-        end
-    end
+    local ch = data.c or "local"
 
     if typ == "presence" then
         if uid and uid ~= player.UserId then
-            local wasNew = not presence[uid] or (os.clock() - (presence[uid].lastSeen or 0) > PRESENCE_EXPIRE)
+            local wasNew = not presence[uid] or (os.clock() - (presence[uid].time or 0) > PRESENCE_EXPIRE)
             presence[uid] = {
                 userId = uid,
                 name = name,
-                displayName = tostring(data.d or data.dn or name),
+                displayName = tostring(data.d or ""),
                 placeId = tonumber(data.p),
                 jobId = tostring(data.j or ""),
                 gameName = tostring(data.g or "Unknown"),
-                lastSeen = os.clock(),
+                time = os.clock(),
             }
 
             if wasNew then
@@ -1436,27 +1378,28 @@ local function processPayload(data, rawTopic)
 
     if typ == "typing" then
         if uid and uid ~= player.UserId then
-            typingUntil[uid] = {expire = os.clock() + TYPING_EXPIRE, channel = channel}
-            refreshTyping()
+            typingUntil[uid] = os.clock() + TYPING_EXPIRE
+            local plr = Players:GetPlayerByUserId(uid)
+            if plr then showBillboard(plr) end
         end
         return
     end
 
     if typ == "msg" and msg ~= "" then
         if uid == player.UserId then return end
+        local channel = (ch == "global") and "global" or "local"
         local sender = Players:GetPlayerByUserId(uid)
-        local displayName = (sender and sender.DisplayName) or tostring(data.d or data.dn or name)
+        local displayName = (sender and sender.DisplayName) or name
         local text = msg:sub(1, MAX_LEN)
 
         addLine(channel, displayName .. ": " .. text)
 
-        local isCurrent = channel == currentChannel()
-        if sender and isCurrent then
+        if sender and channel == currentChannel() then
             showBubble(sender, text)
         end
 
-        if not frame.Visible or isMinimized or not isCurrent then
-            unread[channel] = unread[channel] + 1
+        if channel ~= currentChannel() then
+            unread[channel] = (unread[channel] or 0) + 1
             updateUnreadBadge()
         end
 
@@ -1467,7 +1410,7 @@ local function processPayload(data, rawTopic)
             else
                 addNotify("[This] " .. displayName .. ": " .. text, COLOR_NOTIFY_LOCAL, true)
             end
-        elseif not isCurrent then
+        elseif channel ~= currentChannel() then
             if channel == "global" then
                 addNotify("[Global] " .. displayName .. ": " .. text, COLOR_NOTIFY_GLOBAL, false)
             else
@@ -1477,10 +1420,11 @@ local function processPayload(data, rawTopic)
     end
 end
 
-local function processEnvelope(data, rawTopic)
+local function processEnvelope(data)
     if type(data) ~= "table" then return nil end
-    if data.event == "keepalive" or data.event == "open" then return nil end
-
+    if data.event == "keepalive" or data.event == "open" then
+        return nil
+    end
     if data.event == "message" then
         local cursor = data.id and tostring(data.id) or nil
         local inner = data.message
@@ -1489,39 +1433,37 @@ local function processEnvelope(data, rawTopic)
                 return HttpService:JSONDecode(inner)
             end)
             if ok and type(decoded) == "table" then
-                processPayload(decoded, data.topic or rawTopic)
+                processPayload(decoded)
             end
         elseif type(inner) == "table" then
-            processPayload(inner, data.topic or rawTopic)
+            processPayload(inner)
         end
         return cursor
     end
-
     if data.t ~= nil then
-        processPayload(data, data.topic or rawTopic)
+        processPayload(data)
     end
     return nil
 end
 
-local function ingestRaw(raw, rawTopic)
+local function ingestRaw(raw)
     if type(raw) ~= "string" or raw == "" then return nil end
     local ok, data = pcall(function()
         return HttpService:JSONDecode(raw)
     end)
     if not ok or type(data) ~= "table" then return nil end
-    return processEnvelope(data, rawTopic)
+    return processEnvelope(data)
 end
 
-local function consumeBody(body, rawTopic)
+local function consumeBody(body)
     if type(body) ~= "string" or body == "" then return nil end
     local cursor = nil
-
     local function take(item)
         local c = nil
         if type(item) == "table" then
-            c = processEnvelope(item, rawTopic)
+            c = processEnvelope(item)
         elseif type(item) == "string" then
-            c = ingestRaw(item, rawTopic)
+            c = ingestRaw(item)
         end
         if c then cursor = c end
     end
@@ -1532,7 +1474,9 @@ local function consumeBody(body, rawTopic)
             return HttpService:JSONDecode(trimmed)
         end)
         if ok and type(arr) == "table" then
-            for _, item in ipairs(arr) do take(item) end
+            for _, item in ipairs(arr) do
+                take(item)
+            end
             return cursor
         end
     end
@@ -1543,10 +1487,10 @@ local function consumeBody(body, rawTopic)
     return cursor
 end
 
-local function pollRelay(relay)
-    if not relay.enabled then return end
-    local since = sinceByName[relay.name] or "20s"
-    local url = relay.http .. "/" .. LISTEN_TOPICS .. "/json?poll=1&since=" .. since
+local function pollRelay(r)
+    if not r.enabled then return end
+    local since = sinceByName[r.name] or "20s"
+    local url = r.http .. "/" .. LISTEN_TOPICS .. "/json?poll=1&since=" .. since
     local body = nil
     local ok = pcall(function()
         if httpRequest then
@@ -1561,42 +1505,50 @@ local function pollRelay(relay)
         end
     end)
     if not ok then return end
-    local cursor = consumeBody(body, nil)
-    if cursor then sinceByName[relay.name] = cursor end
+    local cursor = consumeBody(body)
+    if cursor then
+        sinceByName[r.name] = cursor
+    end
 end
 
 local function connectSignal(signal, fn)
     if signal == nil then return false end
-    local ok = pcall(function() signal:Connect(fn) end)
+    local ok = pcall(function()
+        signal:Connect(fn)
+    end)
     if ok then return true end
-    ok = pcall(function() signal(fn) end)
+    ok = pcall(function()
+        signal(fn)
+    end)
     return ok
 end
 
-local function connectRelay(relay)
-    if not running or not relay.enabled or not hasWebSocket then return end
-    if sockets[relay.name] or relay.wsConnecting then return end
-    relay.wsConnecting = true
-
+local function connectRelay(r)
+    if not running or not r.enabled or not hasWebSocket then return end
+    if sockets[r.name] or r.wsConnecting then return end
+    r.wsConnecting = true
     task.spawn(function()
-        local url = relay.ws .. "/" .. LISTEN_TOPICS .. "/ws?since=20s"
+        local url = r.ws .. "/" .. LISTEN_TOPICS .. "/ws?since=20s"
         local ok, ws = pcall(function()
             return WS.connect(url)
         end)
-        relay.wsConnecting = false
-        if not ok or not ws or not relay.enabled then return end
-
-        sockets[relay.name] = ws
-        setConnected(relay, true)
+        r.wsConnecting = false
+        if not ok or not ws or not r.enabled then
+            return
+        end
+        sockets[r.name] = ws
+        setConnected(r, true)
 
         local function onMsg(msg)
             if type(msg) == "table" then
-                local c = processEnvelope(msg, msg.topic)
-                if c then sinceByName[relay.name] = c end
+                local c = processEnvelope(msg)
+                if c then sinceByName[r.name] = c end
             elseif type(msg) == "string" then
-                local c = consumeBody(msg, nil)
-                if not c then c = ingestRaw(msg, nil) end
-                if c then sinceByName[relay.name] = c end
+                local c = consumeBody(msg)
+                if not c then
+                    c = ingestRaw(msg)
+                end
+                if c then sinceByName[r.name] = c end
             end
         end
 
@@ -1605,33 +1557,70 @@ local function connectRelay(relay)
         pcall(function() ws:Connect("message", onMsg) end)
 
         local function onClose()
-            if sockets[relay.name] == ws then sockets[relay.name] = nil end
-            setConnected(relay, false)
+            if sockets[r.name] == ws then
+                sockets[r.name] = nil
+            end
+            setConnected(r, false)
             task.delay(3, function()
-                if running and relay.enabled then connectRelay(relay) end
+                if running and r.enabled then
+                    connectRelay(r)
+                end
             end)
         end
-
         connectSignal(ws.OnClose, onClose)
         connectSignal(ws.onclose, onClose)
     end)
 end
 
+local function publishPresence()
+    publishTo(GLOBAL_TOPIC, {
+        t = "presence",
+        u = player.UserId,
+        n = player.Name,
+        d = player.DisplayName,
+        p = game.PlaceId,
+        j = tostring(game.JobId or ""),
+        g = CURRENT_GAME_NAME,
+        id = HttpService:GenerateGUID(false),
+    })
+end
+
 updateStatus()
-for _, relay in ipairs(RELAYS) do
-    connectRelay(relay)
+for _, r in ipairs(RELAYS) do
+    connectRelay(r)
 end
 
 task.spawn(function()
     while running do
+        publishPresence()
+        task.wait(PRESENCE_INTERVAL)
+    end
+end)
+
+task.spawn(function()
+    while running do
+        local now = os.clock()
+        for uid, info in pairs(presence) do
+            if now - info.time > PRESENCE_EXPIRE then
+                presence[uid] = nil
+            end
+        end
+        task.wait(5)
+    end
+end)
+
+task.spawn(function()
+    while running do
         local enabled = {}
-        for _, relay in ipairs(RELAYS) do
-            if relay.enabled then table.insert(enabled, relay) end
+        for _, r in ipairs(RELAYS) do
+            if r.enabled then
+                table.insert(enabled, r)
+            end
         end
         if #enabled > 0 then
-            local relay = enabled[((pollIndex - 1) % #enabled) + 1]
+            local r = enabled[((pollIndex - 1) % #enabled) + 1]
             pollIndex = pollIndex + 1
-            pollRelay(relay)
+            pollRelay(r)
         end
         task.wait(2.5)
     end
@@ -1640,9 +1629,9 @@ end)
 task.spawn(function()
     while running do
         task.wait(15)
-        for _, relay in ipairs(RELAYS) do
-            if relay.enabled and not sockets[relay.name] and not relay.wsConnecting then
-                connectRelay(relay)
+        for _, r in ipairs(RELAYS) do
+            if r.enabled and not sockets[r.name] and not r.wsConnecting then
+                connectRelay(r)
             end
         end
     end
@@ -1650,49 +1639,82 @@ end)
 
 task.spawn(function()
     while running do
-        task.wait(180)
-        local now = os.clock()
-        for id, t0 in pairs(seen) do
-            if type(t0) == "number" and now - t0 > 600 then
-                seen[id] = nil
-            end
-        end
-    end
-end)
-
-task.spawn(function()
-    while running do
-        local jobId = game.JobId
-        if jobId == nil or jobId == "" then jobId = "unknown" end
-        publish({
-            t = "presence",
-            n = player.Name,
-            d = player.DisplayName,
-            p = game.PlaceId,
-            j = jobId,
-            g = CURRENT_GAME_NAME,
-        }, GLOBAL_TOPIC)
-        task.wait(PRESENCE_INTERVAL)
-    end
-end)
-
-task.spawn(function()
-    while running do
-        local now = os.clock()
-        for userId, info in pairs(presence) do
-            if now - (info.lastSeen or 0) > PRESENCE_EXPIRE then
-                presence[userId] = nil
-            end
-        end
         if executsPanel.Visible then
             refreshExecuts()
         end
-        task.wait(5)
+        task.wait(2)
     end
 end)
 
+local lastTyping = 0
+inputBox:GetPropertyChangedSignal("Text"):Connect(function()
+    if inputBox.Text == "" then return end
+    local now = os.clock()
+    if now - lastTyping > TYPING_RESEND then
+        lastTyping = now
+        publish({
+            t = "typing",
+            u = player.UserId,
+            n = player.Name,
+            id = HttpService:GenerateGUID(false)
+        })
+    end
+end)
+
+task.spawn(function()
+    while running do
+        local now = os.clock()
+        for uid, untilT in pairs(typingUntil) do
+            if now > untilT then
+                typingUntil[uid] = nil
+                removeBillboard(uid)
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+local function sendMessage()
+    local text = inputBox.Text:match("^%s*(.-)%s*$")
+    if not text or text == "" then return end
+    if #text > MAX_LEN then text = text:sub(1, MAX_LEN) end
+
+    publish({
+        t = "msg",
+        u = player.UserId,
+        n = player.Name,
+        m = text,
+        c = currentChannel(),
+        id = HttpService:GenerateGUID(false)
+    })
+    addLine(currentChannel(), player.Name .. ": " .. text, Color3.fromRGB(180, 220, 255))
+    inputBox.Text = ""
+    showBubble(player, text)
+end
+
+sendButton.Activated:Connect(sendMessage)
+inputBox.FocusLost:Connect(function(enter)
+    if enter then sendMessage() end
+end)
+
+modeButton.Activated:Connect(function()
+    publish({t = "stop"}, currentTopic)
+    isGlobal = not isGlobal
+    updateTopic()
+
+    logs.global.Visible = isGlobal
+    logs["local"].Visible = not isGlobal
+    typingLabel.Parent = logs[currentChannel()]
+
+    unread[currentChannel()] = 0
+    updateUnreadBadge()
+    updateStatus()
+    refreshTyping()
+    scrollDown(logs[currentChannel()])
+end)
+
 local originalSize = frame.Size
-local lineModeSize = UDim2.new(0, 240, 0, 56)
+local lineModeSize = UDim2.new(0, 260, 0, 56)
 local originalTitle = title.Text
 
 local function animateFrameSize(target)
@@ -1718,24 +1740,24 @@ local function applyLineMode()
         settingsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
-        settingsButton.Visible = false
         modeButton.Visible = false
+        settingsButton.Visible = false
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 4)
         lineModeBtn.Position = UDim2.new(1, -51, 0, 4)
         title.Position = UDim2.new(0, 6, 0, 4)
-        title.Size = UDim2.new(1, -58, 0, 20)
+        title.Size = UDim2.new(1, -78, 0, 20)
         inputBox.Position = UDim2.new(0, 6, 0, 28)
         sendButton.Position = UDim2.new(1, -62, 0, 28)
         animateFrameSize(lineModeSize)
     else
-        logBox.Visible = true
+        logBox.Visible = (currentPanel == nil)
         statusLabel.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
-        settingsButton.Visible = true
         modeButton.Visible = true
+        settingsButton.Visible = true
         inputBox.Visible = true
         sendButton.Visible = true
         minimizeBtn.Position = UDim2.new(1, -26, 0, 5)
@@ -1745,7 +1767,7 @@ local function applyLineMode()
         modeButton.Position = UDim2.new(1, -126, 0, 5)
         settingsButton.Position = UDim2.new(1, -151, 0, 5)
         title.Position = UDim2.new(0, 6, 0, 0)
-        title.Size = UDim2.new(1, -154, 0, 28)
+        title.Size = UDim2.new(1, -196, 0, 28)
         inputBox.Position = UDim2.new(0, 6, 0, 144)
         sendButton.Position = UDim2.new(1, -62, 0, 144)
         animateFrameSize(originalSize)
@@ -1772,8 +1794,8 @@ local function toggleMinimize()
         settingsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
-        settingsButton.Visible = false
         modeButton.Visible = false
+        settingsButton.Visible = false
         minimizeBtn.Visible = false
         lineModeBtn.Visible = false
         closeDetail()
@@ -1789,8 +1811,8 @@ local function toggleMinimize()
         lineModeBtn.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
-        settingsButton.Visible = true
         modeButton.Visible = true
+        settingsButton.Visible = true
 
         title.Text = originalTitle
         title.TextSize = 18
@@ -1807,9 +1829,9 @@ local function toggleMinimize()
             executsButton.Position = UDim2.new(1, -101, 0, 5)
             modeButton.Position = UDim2.new(1, -126, 0, 5)
             settingsButton.Position = UDim2.new(1, -151, 0, 5)
-            title.Size = UDim2.new(1, -154, 0, 28)
+            title.Size = UDim2.new(1, -196, 0, 28)
             title.Position = UDim2.new(0, 6, 0, 0)
-            logBox.Visible = true
+            logBox.Visible = (currentPanel == nil)
             inputBox.Visible = true
             sendButton.Visible = true
             statusLabel.Visible = true
@@ -1834,57 +1856,6 @@ end)
 invisibleExpandBtn.MouseButton1Click:Connect(function()
     if isMinimized then
         toggleMinimize()
-    end
-end)
-
-modeButton.MouseButton1Click:Connect(function()
-    publish({t = "stop"}, topic)
-    isGlobal = not isGlobal
-    updateTopic()
-
-    logs.global.Visible = isGlobal
-    logs["local"].Visible = not isGlobal
-    typingLabel.Parent = logs[currentChannel()]
-
-    unread[currentChannel()] = 0
-    updateUnreadBadge()
-    updateStatus()
-    refreshTyping()
-    scrollDown(logs[currentChannel()])
-end)
-
-local lastTypingSent = 0
-
-inputBox:GetPropertyChangedSignal("Text"):Connect(function()
-    if inputBox.Text ~= "" and os.clock() - lastTypingSent >= TYPING_RESEND then
-        lastTypingSent = os.clock()
-        publish({t = "typing"})
-    end
-end)
-
-local function sendMessage()
-    local text = inputBox.Text:match("^%s*(.-)%s*$")
-    if text == "" then return end
-    text = text:sub(1, MAX_LEN)
-    inputBox.Text = ""
-    lastTypingSent = 0
-    addLine(currentChannel(), "You: " .. text, Color3.fromRGB(210, 190, 255))
-    publish({
-        t = "msg",
-        m = text,
-        n = player.Name,
-        d = player.DisplayName,
-    })
-    showBubble(player, text)
-end
-
-sendButton.Activated:Connect(sendMessage)
-
-inputBox.FocusLost:Connect(function(enterPressed)
-    if enterPressed then
-        sendMessage()
-    elseif inputBox.Text == "" then
-        publish({t = "stop"})
     end
 end)
 
