@@ -6,15 +6,16 @@ local TweenService = game:GetService("TweenService")
 local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
 local TeleportService = game:GetService("TeleportService")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local RELAYS = {
-    {name = "ntfy.sh", http = "https://ntfy.sh", ws = "wss://ntfy.sh", enabled = true},
-    {name = "envs.net", http = "https://ntfy.envs.net", ws = "wss://ntfy.envs.net", enabled = true},
-    {name = "tedomum", http = "https://ntfy.tedomum.net", ws = "wss://ntfy.tedomum.net", enabled = true},
-    {name = "adminforge", http = "https://ntfy.adminforge.de", ws = "wss://ntfy.adminforge.de", enabled = true},
+    {name = "ntfy.sh",    http = "https://ntfy.sh",           ws = "wss://ntfy.sh",           enabled = true},
+    {name = "envs.net",   http = "https://ntfy.envs.net",     ws = "wss://ntfy.envs.net",     enabled = true},
+    {name = "tedomum",    http = "https://ntfy.tedomum.net",  ws = "wss://ntfy.tedomum.net",  enabled = true},
+    {name = "adminforge", http = "https://ntfy.adminforge.de",ws = "wss://ntfy.adminforge.de",enabled = true},
 }
 
 local GLOBAL_TOPIC = "hbfe-global"
@@ -42,6 +43,7 @@ local COLOR_NOTIFY_FRIEND = Color3.fromRGB(120, 255, 120)
 local COLOR_NOTIFY_PLAYER = Color3.fromRGB(200, 200, 200)
 
 local isGlobal = false
+local CURRENT_GAME_NAME = tostring(game.Name or "Unknown")
 
 local function getLocalTopic()
     local job = game.JobId
@@ -57,6 +59,8 @@ local function updateTopic()
     topic = isGlobal and GLOBAL_TOPIC or getLocalTopic()
 end
 updateTopic()
+
+local LISTEN_TOPICS = GLOBAL_TOPIC .. "," .. getLocalTopic()
 
 local function currentChannel()
     return isGlobal and "global" or "local"
@@ -80,6 +84,12 @@ local billboards = {}
 local presence = {}
 local sinceByName = {}
 local pollIndex = 1
+
+local guiSettings = {
+    transparency = 0.08,
+    color = FRAME_BG,
+    rainbow = false,
+}
 
 local function utf8Sub(str, maxChars)
     if not utf8 or not utf8.len or not utf8.offset then
@@ -130,8 +140,8 @@ screenGui.Parent = playerGui
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, 240, 0, 200)
 frame.Position = UDim2.new(0, 10, 1, -320)
-frame.BackgroundColor3 = FRAME_BG
-frame.BackgroundTransparency = 0.3
+frame.BackgroundColor3 = guiSettings.color
+frame.BackgroundTransparency = guiSettings.transparency
 frame.BorderSizePixel = 0
 frame.Parent = screenGui
 frame.Active = true
@@ -169,7 +179,7 @@ frameCorner:GetPropertyChangedSignal("CornerRadius"):Connect(function()
 end)
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -129, 0, 28)
+title.Size = UDim2.new(1, -154, 0, 28)
 title.Position = UDim2.new(0, 6, 0, 0)
 title.BackgroundTransparency = 1
 title.Text = "FE Chat GUI"
@@ -277,6 +287,19 @@ modeButton.TextSize = 12
 modeButton.ZIndex = 2
 modeButton.Parent = frame
 addCorner(modeButton, 4)
+
+local settingsButton = Instance.new("TextButton")
+settingsButton.Size = UDim2.new(0, 20, 0, 20)
+settingsButton.Position = UDim2.new(1, -151, 0, 5)
+settingsButton.BackgroundColor3 = COLOR_OFF
+settingsButton.BorderSizePixel = 0
+settingsButton.Text = "G"
+settingsButton.TextColor3 = WHITE
+settingsButton.Font = Enum.Font.GothamBold
+settingsButton.TextSize = 12
+settingsButton.ZIndex = 2
+settingsButton.Parent = frame
+addCorner(settingsButton, 4)
 
 local invisibleExpandBtn = Instance.new("TextButton")
 invisibleExpandBtn.Size = UDim2.new(1, 0, 1, 0)
@@ -438,6 +461,262 @@ executsTitle.TextXAlignment = Enum.TextXAlignment.Left
 executsTitle.LayoutOrder = 0
 executsTitle.ZIndex = 6
 executsTitle.Parent = executsPanel
+
+local settingsPanel = Instance.new("ScrollingFrame")
+settingsPanel.Size = UDim2.new(1, -12, 0, 110)
+settingsPanel.Position = UDim2.new(0, 6, 0, 30)
+settingsPanel.BackgroundColor3 = FRAME_BG
+settingsPanel.BackgroundTransparency = 0.1
+settingsPanel.BorderSizePixel = 0
+settingsPanel.ScrollBarThickness = 4
+settingsPanel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+settingsPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
+settingsPanel.Visible = false
+settingsPanel.ZIndex = 5
+settingsPanel.Parent = frame
+addCorner(settingsPanel, 6)
+
+local settingsLayout = Instance.new("UIListLayout")
+settingsLayout.Padding = UDim.new(0, 4)
+settingsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+settingsLayout.Parent = settingsPanel
+
+local settingsTitle = Instance.new("TextLabel")
+settingsTitle.Size = UDim2.new(1, -8, 0, 16)
+settingsTitle.BackgroundTransparency = 1
+settingsTitle.Text = "Settings"
+settingsTitle.TextColor3 = WHITE
+settingsTitle.Font = Enum.Font.GothamBold
+settingsTitle.TextSize = 11
+settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
+settingsTitle.LayoutOrder = 0
+settingsTitle.ZIndex = 6
+settingsTitle.Parent = settingsPanel
+
+local avatarHolder = Instance.new("Frame")
+avatarHolder.Size = UDim2.new(1, -8, 0, 60)
+avatarHolder.BackgroundTransparency = 1
+avatarHolder.LayoutOrder = 1
+avatarHolder.Parent = settingsPanel
+
+local avatarImage = Instance.new("ImageLabel")
+avatarImage.Size = UDim2.new(0, 52, 0, 52)
+avatarImage.Position = UDim2.new(0, 2, 0, 4)
+avatarImage.BackgroundColor3 = INPUT_BG
+avatarImage.BorderSizePixel = 0
+avatarImage.ScaleType = Enum.ScaleType.Crop
+avatarImage.Parent = avatarHolder
+addCorner(avatarImage, 6)
+
+task.spawn(function()
+    local ok, img = pcall(function()
+        return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+    end)
+    if ok and type(img) == "string" and img ~= "" then
+        avatarImage.Image = img
+    end
+end)
+
+local function infoLabel(text, order)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -8, 0, 14)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = WHITE
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 10
+    l.TextWrapped = true
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.LayoutOrder = order
+    l.Parent = settingsPanel
+    return l
+end
+
+infoLabel("Username: " .. player.Name, 2)
+infoLabel("Display name: " .. tostring(player.DisplayName or player.Name), 3)
+infoLabel("Account age: " .. tostring(player.AccountAge) .. " days", 4)
+local gameLabel = infoLabel("Game: " .. CURRENT_GAME_NAME, 5)
+
+task.spawn(function()
+    local ok, info = pcall(function()
+        return MarketplaceService:GetProductInfo(game.PlaceId)
+    end)
+    if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
+        CURRENT_GAME_NAME = info.Name
+        gameLabel.Text = "Game: " .. CURRENT_GAME_NAME
+    end
+end)
+
+local transpLabel = infoLabel("Transparency: 0.08", 6)
+transpLabel.TextColor3 = Color3.fromRGB(190, 190, 190)
+
+local function createSettingButton(text, order, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 24)
+    btn.BackgroundColor3 = COLOR_OFF
+    btn.BorderSizePixel = 0
+    btn.Text = text
+    btn.TextColor3 = WHITE
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11
+    btn.LayoutOrder = order
+    btn.Parent = settingsPanel
+    addCorner(btn, 6)
+    btn.Activated:Connect(callback)
+    return btn
+end
+
+local colorBtn = createSettingButton("Change color", 7, function() end)
+local rainbowBtn = createSettingButton("Rainbow: OFF", 8, function() end)
+local descTitle = infoLabel("Description", 9)
+descTitle.TextSize = 11
+descTitle.Font = Enum.Font.GothamBold
+local descText = infoLabel(
+    "Greetings, user of my Herobrine FE chat. My friend and I decided to create a universal chat for exploiters — where you can communicate with other exploiters, including your friends. | Brought to you by the creators: Rays-Detectiv + Shashank-Anarcho_Shashlik",
+    10
+)
+descText.TextSize = 9
+descText.TextColor3 = Color3.fromRGB(170, 170, 170)
+
+local function openColorPicker()
+    local existing = screenGui:FindFirstChild("HBColorPicker")
+    if existing then existing:Destroy() return end
+
+    local win = Instance.new("Frame")
+    win.Name = "HBColorPicker"
+    win.Size = UDim2.new(0, 220, 0, 260)
+    win.AnchorPoint = Vector2.new(0.5, 0.5)
+    win.Position = UDim2.new(0.5, 0, 0.5, 0)
+    win.BackgroundColor3 = FRAME_BG
+    win.BackgroundTransparency = 0.1
+    win.BorderSizePixel = 0
+    win.Active = true
+    win.Parent = screenGui
+    Instance.new("UIDragDetector", win)
+    addCorner(win, 8)
+    addStroke(win, 3)
+
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.new(1, -40, 0, 20)
+    t.Position = UDim2.new(0, 8, 0, 4)
+    t.BackgroundTransparency = 1
+    t.Text = "Select color"
+    t.TextColor3 = WHITE
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = 12
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    t.Parent = win
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 20, 0, 20)
+    close.Position = UDim2.new(1, -26, 0, 4)
+    close.BackgroundColor3 = COLOR_OFF
+    close.BorderSizePixel = 0
+    close.Text = "-"
+    close.TextColor3 = WHITE
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 12
+    close.Parent = win
+    addCorner(close, 4)
+    close.Activated:Connect(function() win:Destroy() end)
+
+    local grid = Instance.new("ScrollingFrame")
+    grid.Size = UDim2.new(1, -16, 0, 180)
+    grid.Position = UDim2.new(0, 8, 0, 28)
+    grid.BackgroundTransparency = 1
+    grid.BorderSizePixel = 0
+    grid.ScrollBarThickness = 4
+    grid.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    grid.CanvasSize = UDim2.new(0, 0, 0, 0)
+    grid.Parent = win
+
+    local gl = Instance.new("UIGridLayout")
+    gl.CellSize = UDim2.new(0, 26, 0, 26)
+    gl.CellPadding = UDim2.new(0, 5, 0, 5)
+    gl.Parent = grid
+
+    local palette = {
+        Color3.fromRGB(40, 40, 40), Color3.fromRGB(30, 30, 30), Color3.fromRGB(50, 50, 60),
+        Color3.fromRGB(35, 15, 55), Color3.fromRGB(62, 24, 98), Color3.fromRGB(98, 30, 148),
+        Color3.fromRGB(18, 16, 28), Color3.fromRGB(16, 28, 52), Color3.fromRGB(20, 52, 102),
+        Color3.fromRGB(26, 86, 156), Color3.fromRGB(18, 86, 118), Color3.fromRGB(12, 42, 36),
+        Color3.fromRGB(18, 82, 48), Color3.fromRGB(26, 116, 60), Color3.fromRGB(96, 128, 28),
+        Color3.fromRGB(156, 118, 22), Color3.fromRGB(124, 74, 18), Color3.fromRGB(74, 20, 24),
+        Color3.fromRGB(128, 26, 34), Color3.fromRGB(170, 38, 46), Color3.fromRGB(122, 26, 92),
+        Color3.fromRGB(78, 22, 68), Color3.fromRGB(42, 30, 24), Color3.fromRGB(255, 255, 255),
+    }
+
+    for i, col in ipairs(palette) do
+        local sw = Instance.new("TextButton")
+        sw.BackgroundColor3 = col
+        sw.BorderSizePixel = 0
+        sw.Text = ""
+        sw.LayoutOrder = i
+        sw.Parent = grid
+        addCorner(sw, 6)
+        addStroke(sw, 1)
+        sw.Activated:Connect(function()
+            guiSettings.color = col
+            frame.BackgroundColor3 = col
+            for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
+                panel.BackgroundColor3 = col
+            end
+        end)
+    end
+end
+
+colorBtn.Activated:Connect(openColorPicker)
+
+local transpSliderDragging = false
+local transpSliderStart = 0
+
+transpLabel.Active = true
+transpLabel.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        transpSliderDragging = true
+        transpSliderStart = input.Position.X
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if not transpSliderDragging then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local delta = (input.Position.X - transpSliderStart) / 200
+    transpSliderStart = input.Position.X
+    guiSettings.transparency = math.clamp(guiSettings.transparency + delta, 0, 0.75)
+    frame.BackgroundTransparency = guiSettings.transparency
+    for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
+        panel.BackgroundTransparency = math.clamp(guiSettings.transparency + 0.05, 0, 0.75)
+    end
+    transpLabel.Text = string.format("Transparency: %.2f", guiSettings.transparency)
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        transpSliderDragging = false
+    end
+end)
+
+rainbowBtn.Activated:Connect(function()
+    guiSettings.rainbow = not guiSettings.rainbow
+    rainbowBtn.Text = guiSettings.rainbow and "Rainbow: ON" or "Rainbow: OFF"
+end)
+
+task.spawn(function()
+    local hue = 0
+    while running do
+        if guiSettings.rainbow then
+            hue = (hue + 0.01) % 1
+            local c = Color3.fromHSV(hue, 0.75, 1)
+            frame.BackgroundColor3 = c
+            borderStroke.Color = c
+            for _, panel in ipairs({servicePanel, executsPanel, settingsPanel}) do
+                panel.BackgroundColor3 = c
+            end
+        end
+        task.wait(0.05)
+    end
+end)
 
 local unreadBadge = Instance.new("Frame")
 unreadBadge.Size = UDim2.new(0, 16, 0, 16)
@@ -798,7 +1077,7 @@ end
 
 for i, relay in ipairs(RELAYS) do
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -8, 0, 26)
+    btn.Size = UDim2.new(1, -8, 0, 24)
     btn.BackgroundColor3 = COLOR_OFF
     btn.BorderSizePixel = 0
     btn.Font = Enum.Font.Gotham
@@ -1029,6 +1308,7 @@ local function togglePanel(name)
 
     servicePanel.Visible = (currentPanel == "service")
     executsPanel.Visible = (currentPanel == "executs")
+    settingsPanel.Visible = (currentPanel == "settings")
 
     if currentPanel == "executs" then
         refreshExecuts()
@@ -1037,6 +1317,7 @@ end
 
 serviceButton.Activated:Connect(function() togglePanel("service") end)
 executsButton.Activated:Connect(function() togglePanel("executs") end)
+settingsButton.Activated:Connect(function() togglePanel("settings") end)
 
 local function responseText(res)
     if type(res) == "string" then return res end
@@ -1262,8 +1543,6 @@ local function consumeBody(body, rawTopic)
     return cursor
 end
 
-local LISTEN_TOPICS = GLOBAL_TOPIC .. "," .. getLocalTopic()
-
 local function pollRelay(relay)
     if not relay.enabled then return end
     local since = sinceByName[relay.name] or "20s"
@@ -1391,7 +1670,7 @@ task.spawn(function()
             d = player.DisplayName,
             p = game.PlaceId,
             j = jobId,
-            g = tostring(game.Name or "Unknown"),
+            g = CURRENT_GAME_NAME,
         }, GLOBAL_TOPIC)
         task.wait(PRESENCE_INTERVAL)
     end
@@ -1436,8 +1715,10 @@ local function applyLineMode()
         statusLabel.Visible = false
         servicePanel.Visible = false
         executsPanel.Visible = false
+        settingsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
+        settingsButton.Visible = false
         modeButton.Visible = false
         inputBox.Visible = true
         sendButton.Visible = true
@@ -1453,6 +1734,7 @@ local function applyLineMode()
         statusLabel.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
+        settingsButton.Visible = true
         modeButton.Visible = true
         inputBox.Visible = true
         sendButton.Visible = true
@@ -1461,8 +1743,9 @@ local function applyLineMode()
         serviceButton.Position = UDim2.new(1, -76, 0, 5)
         executsButton.Position = UDim2.new(1, -101, 0, 5)
         modeButton.Position = UDim2.new(1, -126, 0, 5)
+        settingsButton.Position = UDim2.new(1, -151, 0, 5)
         title.Position = UDim2.new(0, 6, 0, 0)
-        title.Size = UDim2.new(1, -129, 0, 28)
+        title.Size = UDim2.new(1, -154, 0, 28)
         inputBox.Position = UDim2.new(0, 6, 0, 144)
         sendButton.Position = UDim2.new(1, -62, 0, 144)
         animateFrameSize(originalSize)
@@ -1486,8 +1769,10 @@ local function toggleMinimize()
         statusLabel.Visible = false
         servicePanel.Visible = false
         executsPanel.Visible = false
+        settingsPanel.Visible = false
         serviceButton.Visible = false
         executsButton.Visible = false
+        settingsButton.Visible = false
         modeButton.Visible = false
         minimizeBtn.Visible = false
         lineModeBtn.Visible = false
@@ -1504,6 +1789,7 @@ local function toggleMinimize()
         lineModeBtn.Visible = true
         serviceButton.Visible = true
         executsButton.Visible = true
+        settingsButton.Visible = true
         modeButton.Visible = true
 
         title.Text = originalTitle
@@ -1520,7 +1806,8 @@ local function toggleMinimize()
             serviceButton.Position = UDim2.new(1, -76, 0, 5)
             executsButton.Position = UDim2.new(1, -101, 0, 5)
             modeButton.Position = UDim2.new(1, -126, 0, 5)
-            title.Size = UDim2.new(1, -129, 0, 28)
+            settingsButton.Position = UDim2.new(1, -151, 0, 5)
+            title.Size = UDim2.new(1, -154, 0, 28)
             title.Position = UDim2.new(0, 6, 0, 0)
             logBox.Visible = true
             inputBox.Visible = true
