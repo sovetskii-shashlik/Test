@@ -240,6 +240,63 @@ local canSeeNoCollide = false
 local canSeeTransparent = false
 local TRANSPARENT_THRESHOLD = 0.35
 
+local MANUAL_PROJECTION = true
+local AUTO_FIX = true
+local SHIFT = Vector2.new(0, 0)
+local autoOffset = Vector2.zero
+
+local function projectPoint(pos)
+    local cam = Workspace.CurrentCamera
+    local vp = cam.ViewportSize
+    if not MANUAL_PROJECTION then
+        local p, on = cam:WorldToViewportPoint(pos)
+        return Vector2.new(p.X, p.Y), p.Z, on
+    end
+    local v = cam.CFrame:PointToObjectSpace(pos)
+    local z = -v.Z
+    if z <= 0 then
+        return Vector2.new(0, 0), z, false
+    end
+    local tanV = math.tan(math.rad(cam.FieldOfView) / 2)
+    local aspect = vp.X / vp.Y
+    local x = (v.X / (z * tanV * aspect) * 0.5 + 0.5) * vp.X
+    local y = (0.5 - v.Y / (z * tanV) * 0.5) * vp.Y
+    return Vector2.new(x, y), z, (x >= 0 and x <= vp.X and y >= 0 and y <= vp.Y)
+end
+
+local function getDrawOffset()
+    return autoOffset + SHIFT
+end
+
+local function measureOffset()
+    local inset = game:GetService("GuiService"):GetGuiInset()
+    local dy = MANUAL_PROJECTION and 0 or -inset.Y
+    autoOffset = Vector2.new(0, dy)
+    local left = 0
+    pcall(function()
+        local function probe(mode)
+            local gui = Instance.new("ScreenGui")
+            gui.ScreenInsets = mode
+            local f = Instance.new("Frame")
+            f.Size, f.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+            f.Parent = gui
+            gui.Parent = localPlayer:WaitForChild("PlayerGui")
+            return gui, f
+        end
+        local g1, full = probe(Enum.ScreenInsets.None)
+        local g2, safe = probe(Enum.ScreenInsets.DeviceSafeInsets)
+        task.wait(0.2)
+        left = safe.AbsolutePosition.X - full.AbsolutePosition.X
+        g1:Destroy()
+        g2:Destroy()
+    end)
+    autoOffset = Vector2.new(left, dy)
+end
+
+if AUTO_FIX then
+    task.spawn(measureOffset)
+end
+
 local function uiparent()
     local success, parent = pcall(function()
         return gethui()
@@ -578,7 +635,7 @@ local function updateCrosshair()
 
     if not crosshairCenter then createCrosshair() end
 
-    local pos = getAimScreenPos()
+    local pos = getAimScreenPos() + getDrawOffset()
     crosshairCenter.Position = pos
     crosshairCenter.Visible = true
 
@@ -667,22 +724,23 @@ local function updateSniperCrosshair(targetPos)
     if not sniperCrosshairCenter then createSniperCrosshair() end
 
     local aimPos = getSniperAimScreenPos()
-    sniperCrosshairCenter.Position = aimPos
+    local drawPos = aimPos + getDrawOffset()
+    sniperCrosshairCenter.Position = drawPos
     sniperCrosshairCenter.Visible = true
 
     local gap = 6
     local len = 14
-    sniperCrosshairLines[1].From = Vector2.new(aimPos.X - gap, aimPos.Y)
-    sniperCrosshairLines[1].To = Vector2.new(aimPos.X - gap - len, aimPos.Y)
+    sniperCrosshairLines[1].From = Vector2.new(drawPos.X - gap, drawPos.Y)
+    sniperCrosshairLines[1].To = Vector2.new(drawPos.X - gap - len, drawPos.Y)
     sniperCrosshairLines[1].Visible = true
-    sniperCrosshairLines[2].From = Vector2.new(aimPos.X + gap, aimPos.Y)
-    sniperCrosshairLines[2].To = Vector2.new(aimPos.X + gap + len, aimPos.Y)
+    sniperCrosshairLines[2].From = Vector2.new(drawPos.X + gap, drawPos.Y)
+    sniperCrosshairLines[2].To = Vector2.new(drawPos.X + gap + len, drawPos.Y)
     sniperCrosshairLines[2].Visible = true
-    sniperCrosshairLines[3].From = Vector2.new(aimPos.X, aimPos.Y - gap)
-    sniperCrosshairLines[3].To = Vector2.new(aimPos.X, aimPos.Y - gap - len)
+    sniperCrosshairLines[3].From = Vector2.new(drawPos.X, drawPos.Y - gap)
+    sniperCrosshairLines[3].To = Vector2.new(drawPos.X, drawPos.Y - gap - len)
     sniperCrosshairLines[3].Visible = true
-    sniperCrosshairLines[4].From = Vector2.new(aimPos.X, aimPos.Y + gap)
-    sniperCrosshairLines[4].To = Vector2.new(aimPos.X, aimPos.Y + gap + len)
+    sniperCrosshairLines[4].From = Vector2.new(drawPos.X, drawPos.Y + gap)
+    sniperCrosshairLines[4].To = Vector2.new(drawPos.X, drawPos.Y + gap + len)
     sniperCrosshairLines[4].Visible = true
 
     if not targetPos then
@@ -707,17 +765,17 @@ local function updateSniperCrosshair(targetPos)
     local function signStr(v) if v >= 0 then return "+" else return "" end end
 
     sniperAngleTextH.Text = string.format("X: %s%.2f°", signStr(yawDeg), yawDeg)
-    sniperAngleTextH.Position = Vector2.new(aimPos.X + 12, aimPos.Y - 22)
+    sniperAngleTextH.Position = Vector2.new(drawPos.X + 12, drawPos.Y - 22)
     sniperAngleTextH.Color = colorFor(yawDeg)
     sniperAngleTextH.Visible = true
 
     sniperAngleTextV.Text = string.format("Y: %s%.2f°", signStr(pitchDeg), pitchDeg)
-    sniperAngleTextV.Position = Vector2.new(aimPos.X + 12, aimPos.Y - 8)
+    sniperAngleTextV.Position = Vector2.new(drawPos.X + 12, drawPos.Y - 8)
     sniperAngleTextV.Color = colorFor(pitchDeg)
     sniperAngleTextV.Visible = true
 
     sniperAngleTextTotal.Text = string.format("Σ: %.2f°%s", totalDeg, totalDeg < 0.05 and " ✓" or "")
-    sniperAngleTextTotal.Position = Vector2.new(aimPos.X + 12, aimPos.Y + 6)
+    sniperAngleTextTotal.Position = Vector2.new(drawPos.X + 12, drawPos.Y + 6)
     sniperAngleTextTotal.Color = colorFor(totalDeg)
     sniperAngleTextTotal.Visible = true
 end
@@ -833,7 +891,7 @@ local function isTargetValid(player, trg_part)
     if (part.Position - myRoot.Position).Magnitude > detectRange * lockLeashRange then return false end
     if wallcheck and not isVisible(part) then return false end
 
-    local _, onScreen = Workspace.CurrentCamera:WorldToViewportPoint(part.Position)
+    local _, _, onScreen = projectPoint(part.Position)
     if not onScreen then return false end
     return true, part
 end
@@ -863,8 +921,8 @@ local function isCursorOutsideLockZone()
     local target = mp.Hit
     local pos
     if target and target.Position then
-        local s, on = cam:WorldToViewportPoint(target.Position)
-        if on then pos = Vector2.new(s.X, s.Y) end
+        local sp, _, on = projectPoint(target.Position)
+        if on then pos = sp end
     end
     if not pos then return false end
 
@@ -921,8 +979,8 @@ local function getClosestPlayerToCursor(trg_part)
                 if aimobj then
                     local distanceToPlayer = (aimobj.Position - myPos).Magnitude
                     if distanceToPlayer <= detectRange then
-                        local ePos, vis = Workspace.CurrentCamera:WorldToViewportPoint(aimobj.Position)
-                        local screenDist = (Vector2.new(ePos.X, ePos.Y) - aimPoint).Magnitude
+                        local ePos, _, vis = projectPoint(aimobj.Position)
+                        local screenDist = (ePos - aimPoint).Magnitude
 
                         local visibleThroughWalls = true
                         if wallcheck then visibleThroughWalls = isVisible(aimobj) end
@@ -982,14 +1040,14 @@ local function getClosestPlayerToCursor(trg_part)
                     if p then
                         local d = (p.Position - myPos).Magnitude
                         if d <= detectRange then
-                            local _, vis = Workspace.CurrentCamera:WorldToViewportPoint(p.Position)
+                            local _, _, vis = projectPoint(p.Position)
                             local okWall = (not wallcheck) or isVisible(p)
                             if vis and okWall then
                                 local sev = betterCheckSeverity(v, p, myPos)
-                                local sp = Workspace.CurrentCamera:WorldToViewportPoint(p.Position)
-                                local lockSp = lockedPart and Workspace.CurrentCamera:WorldToViewportPoint(lockedPart.Position)
-                                local newScreenDist = (Vector2.new(sp.X, sp.Y) - aimPoint).Magnitude
-                                local lockScreenDist = lockSp and (Vector2.new(lockSp.X, lockSp.Y) - aimPoint).Magnitude or math.huge
+                                local sp = projectPoint(p.Position)
+                                local lockSp = lockedPart and projectPoint(lockedPart.Position)
+                                local newScreenDist = (sp - aimPoint).Magnitude
+                                local lockScreenDist = lockSp and (lockSp - aimPoint).Magnitude or math.huge
                                 if newScreenDist < searchRadiusPixels and newScreenDist < lockScreenDist - 5 then
                                     sev = math.max(sev, 1)
                                 end
@@ -1315,6 +1373,14 @@ addSliderCombo("Lock Zone Angle", function() return lockZoneAngle end, function(
     updateLockZoneGUI()
 end, {-5, -2.5, -1, 1, 2.5, 5}, "°")
 
+addSliderCombo("Draw Shift X", function() return SHIFT.X end, function(step)
+    SHIFT = Vector2.new(SHIFT.X + step, SHIFT.Y)
+end, {-10, -5, -1, -0.5, 0.5, 1, 5, 10}, "px")
+
+addSliderCombo("Draw Shift Y", function() return SHIFT.Y end, function(step)
+    SHIFT = Vector2.new(SHIFT.X, SHIFT.Y + step)
+end, {-10, -5, -1, -0.5, 0.5, 1, 5, 10}, "px")
+
 addButton("Reset Settings", function()
     aimOffsetYaw = 0
     aimOffsetPitch = 0
@@ -1334,6 +1400,7 @@ addButton("Reset Settings", function()
     lockZoneEnabled = false
     canSeeNoCollide = false
     canSeeTransparent = false
+    SHIFT = Vector2.new(0, 0)
     if lockZoneGui then lockZoneGui.Enabled = false end
     for _, cb in ipairs(updateCallbacks) do pcall(cb) end
     StarterGui:SetCore("SendNotification", {
