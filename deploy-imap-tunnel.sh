@@ -152,8 +152,12 @@ case "$DEBARCH" in
 esac
 
 if ! command -v ssserver >/dev/null 2>&1; then
-  SSRUST_TAG=$(curl -fsSL https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest \
-    | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')
+  # Важно: сначала полностью забираем ответ curl в переменную, а уже потом
+  # парсим его. Если пустить curl напрямую в `grep -m1`, grep закрывает канал
+  # сразу после первого совпадения, curl получает SIGPIPE и падает с кодом 23,
+  # что вместе с `set -e`/`pipefail` валит весь скрипт.
+  SSRUST_API_RESPONSE=$(curl -fsSL https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest)
+  SSRUST_TAG=$(printf '%s\n' "$SSRUST_API_RESPONSE" | grep '"tag_name"' | head -n1 | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')
   if [ -z "$SSRUST_TAG" ]; then
     echo "Не удалось узнать последнюю версию shadowsocks-rust через GitHub API (возможно, рейт-лимит). Попробуй запустить скрипт ещё раз чуть позже." >&2
     exit 1
