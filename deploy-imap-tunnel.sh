@@ -18,6 +18,13 @@
 #     | sudo IMAP_HOST=imap.mail.ru:993 IMAP_USER=foo@mail.ru IMAP_PASS=xxxx \
 #           IMAP_FOLDER_SEND=TunnelS2C IMAP_FOLDER_RECV=TunnelC2S bash
 #
+# По умолчанию Shadowsocks пытается занять порт 127.0.0.1:8388. Если он занят,
+# скрипт предложит ближайший свободный (Enter — согласиться, или ввести свой).
+# Чтобы задать порт заранее и не спрашивать интерактивно, передай SS_PORT и
+# SS_PORT_SET=1 (вторая переменная говорит скрипту "я знаю, что делаю, не
+# подменяй порт даже если он занят"):
+#   ... | sudo SS_PORT=9000 SS_PORT_SET=1 IMAP_HOST=... bash
+#
 # После выполнения скрипт выведет пароль Shadowsocks и готовую строку
 # настроек для клиентского плагина — их нужно скопировать на клиентскую
 # машину, на сервере они больше нигде не хранятся в открытом виде.
@@ -63,6 +70,36 @@ read_input() {
 }
 
 # ---------------------------------------------------------------------------
+# Проверка занятости локального порта (127.0.0.1:<port>)
+#
+# Пытаемся открыть TCP-соединение на сам порт: если что-то отвечает —
+# порт занят. Если ничего не слушает — порт свободен.
+# ---------------------------------------------------------------------------
+port_is_busy() {
+  local port="$1"
+  (exec 3<>/dev/tcp/127.0.0.1/"$port") 2>/dev/null
+  local rc=$?
+  exec 3<&- 2>/dev/null || true
+  exec 3>&- 2>/dev/null || true
+  return $rc
+}
+
+find_free_port() {
+  local port="$1"
+  local tries=0
+  while [ "$tries" -lt 200 ]; do
+    if ! port_is_busy "$port"; then
+      echo "$port"
+      return 0
+    fi
+    port=$((port + 1))
+    tries=$((tries + 1))
+  done
+  echo "Не удалось найти свободный порт в диапазоне 200 попыток" >&2
+  return 1
+}
+
+# ---------------------------------------------------------------------------
 # 1/6 Системные пакеты
 # ---------------------------------------------------------------------------
 echo "=== [1/6] Установка пакетов ==="
@@ -103,14 +140,41 @@ echo "Бинарник собран: /usr/local/bin/true-imap-tunnel"
 # ---------------------------------------------------------------------------
 # 4/6 Shadowsocks — слушает ТОЛЬКО локально, наружу не светится
 # ---------------------------------------------------------------------------
-echo "=== [4/6] Настройка Shadowsocks (127.0.0.1:8388) ==="
+DEFAULT_SS_PORT=8388
+SS_PORT="${SS_PORT:-$DEFAULT_SS_PORT}"
+
+if port_is_busy "$SS_PORT"; then
+  echo "Порт $SS_PORT уже занят каким-то процессом на 127.0.0.1."
+  SUGGESTED_PORT=$(find_free_port $((SS_PORT + 1)))
+  if [ -n "${SS_PORT_SET:-}" ]; then
+    # SS_PORT задан явно через окружение пользователем — уважаем выбор,
+    # но предупреждаем и не трогаем.
+    echo "SS_PORT задан через переменную окружения — использую его как есть, несмотря на занятость. Если не уверен(а), останови сначала тот процесс или сними SS_PORT из окружения."
+  elif [ -e /dev/tty ]; then
+    read -rp "Свободный порт рядом: $SUGGESTED_PORT. Нажми Enter, чтобы использовать его, либо введи свой порт вручную: " PORT_CHOICE < /dev/tty
+    if [ -n "$PORT_CHOICE" ]; then
+      SS_PORT="$PORT_CHOICE"
+      if port_is_busy "$SS_PORT"; then
+        echo "Порт $SS_PORT тоже занят. Останавливаю выполнение — перезапусти скрипт и укажи другой порт." >&2
+        exit 1
+      fi
+    else
+      SS_PORT="$SUGGESTED_PORT"
+    fi
+  else
+    SS_PORT="$SUGGESTED_PORT"
+    echo "Нет терминала для ручного выбора — автоматически беру свободный порт $SS_PORT"
+  fi
+fi
+
+echo "=== [4/6] Настройка Shadowsocks (127.0.0.1:${SS_PORT}) ==="
 SS_PASS=$(openssl rand -hex 16)
 cat > /etc/shadowsocks-libev/config.json <<EOF
-{"server":"127.0.0.1","server_port":8388,"password":"$SS_PASS","method":"chacha20-ietf-poly1305","mode":"tcp_only"}
+{"server":"127.0.0.1","server_port":${SS_PORT},"password":"$SS_PASS","method":"chacha20-ietf-poly1305","mode":"tcp_only"}
 EOF
 systemctl enable --now shadowsocks-libev >/dev/null
 systemctl restart shadowsocks-libev
-echo "Shadowsocks запущен и слушает 127.0.0.1:8388 (порт недоступен извне — это ожидаемо, снаружи подключается сам туннель)"
+echo "Shadowsocks запущен и слушает 127.0.0.1:${SS_PORT} (порт недоступен извне — это ожидаемо, снаружи подключается сам туннель)"
 
 # ---------------------------------------------------------------------------
 # 5/6 Данные почтового ящика, который будет транспортом
@@ -133,11 +197,11 @@ read_input "Папка для входящих кадров сервера (fold
 F_SEND="$IMAP_FOLDER_SEND"
 F_RECV="$IMAP_FOLDER_RECV"
 
-python3 - "$IMAP_HOST" "$IMAP_USER" "$IMAP_PASS" "$F_SEND" "$F_RECV" <<'PYEOF'
+python3 - "$IMAP_HOST" "$IMAP_USER" "$IMAP_PASS" "$F_SEND" "$F_RECV" "$SS_PORT" <<'PYEOF'
 import sys, json
-host, user, pw, fsend, frecv = sys.argv[1:6]
+host, user, pw, fsend, frecv, ss_port = sys.argv[1:7]
 cfg = f'''mode: server
-target: "127.0.0.1:8388"
+target: "127.0.0.1:{ss_port}"
 accounts:
   - name: "primary"
     host: {json.dumps(host)}
@@ -182,7 +246,7 @@ echo ""
 echo "=== ГОТОВО ==="
 echo "Shadowsocks пароль (для клиента): $SS_PASS"
 echo "Метод шифрования:                 chacha20-ietf-poly1305"
-echo "Порт сервера (для клиента):       8388"
+echo "Порт сервера (для клиента):       $SS_PORT"
 echo "Адрес сервера:                    $(curl -s -4 ifconfig.me || echo 'этот VPS')"
 echo ""
 echo "Строка настроек плагина True IMAP Tunnel на КЛИЕНТЕ"
