@@ -3,9 +3,10 @@
 # deploy-imap-tunnel.sh
 #
 # Устанавливает на VPS:
-#   1. Shadowsocks-libev, слушающий только на 127.0.0.1:8388 (наружу не торчит)
-#   2. True IMAP Tunnel в режиме "server" — прячет трафик до Shadowsocks
-#      внутри IMAP-сессии (почтовый ящик служит транспортом)
+#   1. shadowsocks-rust (ssserver) в режиме Shadowsocks-2022 с мульти-юзером —
+#      несколько профилей (паролей) на ОДНОМ порту 127.0.0.1:<порт>
+#   2. True IMAP Tunnel в режиме "server" — прячет трафик до ssserver внутри
+#      IMAP-сессии (почтовый ящик служит транспортом)
 #
 # Запуск локально:
 #   sudo bash deploy-imap-tunnel.sh
@@ -14,20 +15,26 @@
 #   curl -fsSL https://raw.githubusercontent.com/<user>/<repo>/<branch>/deploy-imap-tunnel.sh | sudo bash
 #
 # Неинтерактивный запуск (без ручного ввода, например из CI или скрипта):
-#   curl -fsSL https://raw.githubusercontent.com/<user>/<repo>/<branch>/deploy-imap-tunnel.sh \
+#   curl -fsSL .../deploy-imap-tunnel.sh \
 #     | sudo IMAP_HOST=imap.mail.ru:993 IMAP_USER=foo@mail.ru IMAP_PASS=xxxx \
-#           IMAP_FOLDER_SEND=TunnelS2C IMAP_FOLDER_RECV=TunnelC2S bash
+#           IMAP_FOLDER_SEND=TunnelS2C IMAP_FOLDER_RECV=TunnelC2S \
+#           PROFILES=alice,bob,carol bash
 #
-# По умолчанию Shadowsocks пытается занять порт 127.0.0.1:8388. Если он занят,
+# По умолчанию ssserver пытается занять порт 127.0.0.1:8388. Если он занят,
 # скрипт предложит ближайший свободный (Enter — согласиться, или ввести свой).
 # Чтобы задать порт заранее и не спрашивать интерактивно, передай SS_PORT и
 # SS_PORT_SET=1 (вторая переменная говорит скрипту "я знаю, что делаю, не
 # подменяй порт даже если он занят"):
 #   ... | sudo SS_PORT=9000 SS_PORT_SET=1 IMAP_HOST=... bash
 #
-# После выполнения скрипт выведет пароль Shadowsocks и готовую строку
-# настроек для клиентского плагина — их нужно скопировать на клиентскую
-# машину, на сервере они больше нигде не хранятся в открытом виде.
+# Профили (пользователи) на одном порту задаются либо через PROFILES
+# (через запятую: PROFILES=alice,bob,carol), либо интерактивно — скрипт
+# будет спрашивать имена по одному, пустая строка завершает ввод.
+#
+# После выполнения скрипт выведет для КАЖДОГО профиля отдельную строку
+# подключения (пароль в формате серверный_ключ:пользовательский_ключ) —
+# их нужно скопировать на клиентские машины, на сервере они больше нигде
+# в открытом виде не хранятся.
 
 set -euo pipefail
 
@@ -41,16 +48,9 @@ fi
 #
 # В таком запуске stdin уже занят телом скрипта, поэтому обычный `read`
 # либо зависнет, либо прочитает мусор. Решение:
-#   - если переменные IMAP_HOST / IMAP_USER / IMAP_PASS / IMAP_FOLDER_SEND /
-#     IMAP_FOLDER_RECV заданы заранее (через env), скрипт берёт их и ничего
-#     не спрашивает — удобно для автоматизации/CI;
+#   - если переменная уже задана через env, скрипт берёт её и не спрашивает;
 #   - иначе скрипт читает ввод из /dev/tty, что работает даже при curl | bash,
 #     пока есть реальный терминал.
-#
-# Пример неинтерактивного запуска:
-#   curl -fsSL https://raw.githubusercontent.com/<user>/<repo>/main/deploy-imap-tunnel.sh \
-#     | IMAP_HOST=imap.mail.ru:993 IMAP_USER=foo@mail.ru IMAP_PASS=xxxx \
-#       IMAP_FOLDER_SEND=TunnelS2C IMAP_FOLDER_RECV=TunnelC2S bash
 # ---------------------------------------------------------------------------
 read_input() {
   # read_input <prompt> <varname> [-s]
@@ -59,7 +59,7 @@ read_input() {
     return 0
   fi
   if [ ! -e /dev/tty ]; then
-    echo "Нет терминала и не задана переменная $varname — запусти с IMAP_HOST/IMAP_USER/IMAP_PASS/IMAP_FOLDER_SEND/IMAP_FOLDER_RECV в окружении." >&2
+    echo "Нет терминала и не задана переменная $varname — запусти с нужными переменными в окружении." >&2
     exit 1
   fi
   if [ "$silent" = "-s" ]; then
@@ -71,9 +71,6 @@ read_input() {
 
 # ---------------------------------------------------------------------------
 # Проверка занятости локального порта (127.0.0.1:<port>)
-#
-# Пытаемся открыть TCP-соединение на сам порт: если что-то отвечает —
-# порт занят. Если ничего не слушает — порт свободен.
 # ---------------------------------------------------------------------------
 port_is_busy() {
   local port="$1"
@@ -100,16 +97,16 @@ find_free_port() {
 }
 
 # ---------------------------------------------------------------------------
-# 1/6 Системные пакеты
+# 1/7 Системные пакеты
 # ---------------------------------------------------------------------------
-echo "=== [1/6] Установка пакетов ==="
+echo "=== [1/7] Установка пакетов ==="
 apt update -qq
-apt install -y -qq shadowsocks-libev git curl nano >/dev/null
+apt install -y -qq git curl nano xz-utils openssl >/dev/null
 
 # ---------------------------------------------------------------------------
-# 2/6 Go (нужен для сборки true-imap-tunnel из исходников)
+# 2/7 Go (нужен для сборки true-imap-tunnel из исходников)
 # ---------------------------------------------------------------------------
-echo "=== [2/6] Go ==="
+echo "=== [2/7] Go ==="
 if ! command -v go >/dev/null 2>&1 && [ ! -x /usr/local/go/bin/go ]; then
   ARCH=$(dpkg --print-architecture)
   GOVER="1.26.4"
@@ -124,9 +121,9 @@ export PATH=$PATH:/usr/local/go/bin
 echo "Версия Go: $(go version)"
 
 # ---------------------------------------------------------------------------
-# 3/6 Сборка True IMAP Tunnel из исходников
+# 3/7 Сборка True IMAP Tunnel из исходников
 # ---------------------------------------------------------------------------
-echo "=== [3/6] Сборка True IMAP Tunnel ==="
+echo "=== [3/7] Сборка True IMAP Tunnel ==="
 if [ ! -d /root/true-imap-tunnel ]; then
   git clone -q https://github.com/noiseonwires/true-imap-tunnel /root/true-imap-tunnel
 else
@@ -138,8 +135,41 @@ go build -trimpath -o /usr/local/bin/true-imap-tunnel ./cmd/true-imap-tunnel
 echo "Бинарник собран: /usr/local/bin/true-imap-tunnel"
 
 # ---------------------------------------------------------------------------
-# 4/6 Shadowsocks — слушает ТОЛЬКО локально, наружу не светится
+# 4/7 Установка shadowsocks-rust (ssserver) + мульти-юзер конфиг
 # ---------------------------------------------------------------------------
+echo "=== [4/7] shadowsocks-rust (ssserver), мульти-юзер на одном порту ==="
+
+DEBARCH=$(dpkg --print-architecture)
+case "$DEBARCH" in
+  amd64)   SSRUST_TARGET="x86_64-unknown-linux-gnu" ;;
+  arm64)   SSRUST_TARGET="aarch64-unknown-linux-gnu" ;;
+  armhf)   SSRUST_TARGET="armv7-unknown-linux-gnueabihf" ;;
+  *)
+    echo "Архитектура $DEBARCH не поддерживается этим скриптом для автозагрузки shadowsocks-rust." >&2
+    echo "Собери ssserver вручную (cargo install shadowsocks-rust) и положи в /usr/local/bin/ssserver." >&2
+    exit 1
+    ;;
+esac
+
+if ! command -v ssserver >/dev/null 2>&1; then
+  SSRUST_TAG=$(curl -fsSL https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest \
+    | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":\s*"([^"]+)".*/\1/')
+  if [ -z "$SSRUST_TAG" ]; then
+    echo "Не удалось узнать последнюю версию shadowsocks-rust через GitHub API (возможно, рейт-лимит). Попробуй запустить скрипт ещё раз чуть позже." >&2
+    exit 1
+  fi
+  SSRUST_ASSET="shadowsocks-${SSRUST_TAG}.${SSRUST_TARGET}.tar.xz"
+  SSRUST_URL="https://github.com/shadowsocks/shadowsocks-rust/releases/download/${SSRUST_TAG}/${SSRUST_ASSET}"
+  echo "Скачиваю shadowsocks-rust ${SSRUST_TAG} (${SSRUST_TARGET})"
+  curl -fsSL "$SSRUST_URL" -o /tmp/shadowsocks-rust.tar.xz
+  mkdir -p /opt/shadowsocks-rust
+  tar -C /opt/shadowsocks-rust -xJf /tmp/shadowsocks-rust.tar.xz
+  ln -sf /opt/shadowsocks-rust/ssserver /usr/local/bin/ssserver
+  echo "ssserver установлен: /usr/local/bin/ssserver -> /opt/shadowsocks-rust/ssserver"
+else
+  echo "ssserver уже установлен, пропускаю загрузку"
+fi
+
 DEFAULT_SS_PORT=8388
 SS_PORT="${SS_PORT:-$DEFAULT_SS_PORT}"
 
@@ -147,8 +177,6 @@ if port_is_busy "$SS_PORT"; then
   echo "Порт $SS_PORT уже занят каким-то процессом на 127.0.0.1."
   SUGGESTED_PORT=$(find_free_port $((SS_PORT + 1)))
   if [ -n "${SS_PORT_SET:-}" ]; then
-    # SS_PORT задан явно через окружение пользователем — уважаем выбор,
-    # но предупреждаем и не трогаем.
     echo "SS_PORT задан через переменную окружения — использую его как есть, несмотря на занятость. Если не уверен(а), останови сначала тот процесс или сними SS_PORT из окружения."
   elif [ -e /dev/tty ]; then
     read -rp "Свободный порт рядом: $SUGGESTED_PORT. Нажми Enter, чтобы использовать его, либо введи свой порт вручную: " PORT_CHOICE < /dev/tty
@@ -167,19 +195,93 @@ if port_is_busy "$SS_PORT"; then
   fi
 fi
 
-echo "=== [4/6] Настройка Shadowsocks (127.0.0.1:${SS_PORT}) ==="
-SS_PASS=$(openssl rand -hex 16)
-cat > /etc/shadowsocks-libev/config.json <<EOF
-{"server":"127.0.0.1","server_port":${SS_PORT},"password":"$SS_PASS","method":"chacha20-ietf-poly1305","mode":"tcp_only"}
+# Список профилей (пользователей одного порта).
+# Через PROFILES="alice,bob,carol" — без вопросов.
+# Иначе спрашиваем по одному, пустая строка завершает ввод (минимум один профиль).
+PROFILE_NAMES=()
+if [ -n "${PROFILES:-}" ]; then
+  IFS=',' read -ra PROFILE_NAMES <<< "$PROFILES"
+else
+  if [ ! -e /dev/tty ]; then
+    echo "Нет терминала и не задана переменная PROFILES — укажи PROFILES=имя1,имя2,..." >&2
+    exit 1
+  fi
+  echo "Введи имена профилей по одному (например: alice). Пустая строка — закончить ввод."
+  while true; do
+    read -rp "Имя профиля (Enter чтобы закончить): " NAME < /dev/tty
+    if [ -z "$NAME" ]; then
+      if [ "${#PROFILE_NAMES[@]}" -eq 0 ]; then
+        echo "Нужен хотя бы один профиль."
+        continue
+      fi
+      break
+    fi
+    PROFILE_NAMES+=("$NAME")
+  done
+fi
+echo "Профили: ${PROFILE_NAMES[*]}"
+
+SS_METHOD="2022-blake3-aes-128-gcm"
+SS_SERVER_KEY=$(openssl rand -base64 16)
+
+mkdir -p /etc/shadowsocks-rust
+PROFILES_JSON_FILE=$(mktemp)
+: > "$PROFILES_JSON_FILE"
+declare -A PROFILE_KEYS
+for NAME in "${PROFILE_NAMES[@]}"; do
+  KEY=$(openssl rand -base64 16)
+  PROFILE_KEYS["$NAME"]="$KEY"
+  echo "${NAME}	${KEY}" >> "$PROFILES_JSON_FILE"
+done
+
+python3 - "$SS_PORT" "$SS_METHOD" "$SS_SERVER_KEY" "$PROFILES_JSON_FILE" <<'PYEOF'
+import sys, json
+port, method, server_key, profiles_file = sys.argv[1:5]
+users = []
+with open(profiles_file) as f:
+    for line in f:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        name, key = line.split("\t", 1)
+        users.append({"name": name, "password": key})
+cfg = {
+    "server": "127.0.0.1",
+    "server_port": int(port),
+    "password": server_key,
+    "method": method,
+    "mode": "tcp_only",
+    "users": users,
+}
+with open("/etc/shadowsocks-rust/config.json", "w") as f:
+    json.dump(cfg, f, indent=2, ensure_ascii=False)
+PYEOF
+rm -f "$PROFILES_JSON_FILE"
+chmod 600 /etc/shadowsocks-rust/config.json
+echo "Конфиг записан: /etc/shadowsocks-rust/config.json (права 600)"
+
+cat > /etc/systemd/system/ssserver.service <<'EOF'
+[Unit]
+Description=shadowsocks-rust server (multi-user)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ssserver -c /etc/shadowsocks-rust/config.json
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
 EOF
-systemctl enable --now shadowsocks-libev >/dev/null
-systemctl restart shadowsocks-libev
-echo "Shadowsocks запущен и слушает 127.0.0.1:${SS_PORT} (порт недоступен извне — это ожидаемо, снаружи подключается сам туннель)"
+systemctl daemon-reload
+systemctl enable --now ssserver
+echo "ssserver запущен и слушает 127.0.0.1:${SS_PORT} (порт недоступен извне — это ожидаемо, снаружи подключается сам туннель)"
 
 # ---------------------------------------------------------------------------
-# 5/6 Данные почтового ящика, который будет транспортом
+# 5/7 Данные почтового ящика, который будет транспортом
 # ---------------------------------------------------------------------------
-echo "=== [5/6] Данные почтового ящика ==="
+echo "=== [5/7] Данные почтового ящика ==="
 echo "Важно:"
 echo "  - Используй ОТДЕЛЬНЫЙ ящик, не основной рабочий/личный."
 echo "  - Заранее создай в веб-интерфейсе почты ДВЕ ПУСТЫЕ папки,"
@@ -218,13 +320,13 @@ chmod 600 /root/imap-server.yaml
 echo "Конфиг записан в /root/imap-server.yaml (права 600, читает только root)"
 
 # ---------------------------------------------------------------------------
-# 6/6 systemd-служба
+# 6/7 systemd-служба imap-tunnel
 # ---------------------------------------------------------------------------
-echo "=== [6/6] Служба systemd ==="
+echo "=== [6/7] Служба systemd (imap-tunnel) ==="
 cat > /etc/systemd/system/imap-tunnel.service <<'EOF'
 [Unit]
 Description=True IMAP Tunnel (server mode)
-After=network-online.target
+After=network-online.target ssserver.service
 Wants=network-online.target
 
 [Service]
@@ -240,34 +342,46 @@ systemctl enable --now imap-tunnel
 sleep 5
 
 # ---------------------------------------------------------------------------
-# Итог
+# 7/7 Итог
 # ---------------------------------------------------------------------------
 echo ""
 echo "=== ГОТОВО ==="
-echo "Shadowsocks пароль (для клиента): $SS_PASS"
-echo "Метод шифрования:                 chacha20-ietf-poly1305"
-echo "Порт сервера (для клиента):       $SS_PORT"
-echo "Адрес сервера:                    $(curl -s -4 ifconfig.me || echo 'этот VPS')"
+echo "Порт сервера (для клиента):  $SS_PORT"
+echo "Метод шифрования:            $SS_METHOD"
+echo "Адрес сервера:                $(curl -s -4 ifconfig.me || echo 'этот VPS')"
 echo ""
-echo "Строка настроек плагина True IMAP Tunnel на КЛИЕНТЕ"
-echo "(папки отправки/приёма указаны уже зеркально серверным — менять не надо):"
+echo "Пароль для клиента в мульти-юзер Shadowsocks-2022 собирается так:"
+echo "  серверный_ключ:пользовательский_ключ"
+echo ""
+echo "Строки подключения по профилям:"
+for NAME in "${PROFILE_NAMES[@]}"; do
+  KEY="${PROFILE_KEYS[$NAME]}"
+  echo "  [$NAME] shadowsocks_password=${SS_SERVER_KEY}:${KEY}  method=${SS_METHOD}  port=${SS_PORT}"
+done
+echo ""
+echo "Строка настроек плагина True IMAP Tunnel на КЛИЕНТЕ — одна на всех,"
+echo "почтовый ящик общий, различаются только Shadowsocks-пароли выше:"
+echo "(папки отправки/приёма указаны уже зеркально серверным — менять не надо)"
 echo "imap_host=${IMAP_HOST};imap_username=${IMAP_USER};imap_password=<ПАРОЛЬ_ПРИЛОЖЕНИЯ>;folder_send=${F_RECV};folder_recv=${F_SEND};dns_server=1.1.1.1"
 echo "(вместо <ПАРОЛЬ_ПРИЛОЖЕНИЯ> подставь тот же пароль приложения, что вводил(а) выше —"
 echo " он сюда намеренно не подставляется, чтобы не попасть в журнал/историю терминала второй раз)"
 echo ""
 echo "Что делать дальше:"
-echo "  1. Скопируй пароль Shadowsocks и строку настроек плагина в надёжное"
+echo "  1. Скопируй строки подключения по профилям и строку плагина в надёжное"
 echo "     место (менеджер паролей) — они больше нигде в открытом виде не"
 echo "     хранятся."
-echo "  2. На клиентской машине настрой Shadowsocks-клиент с этим паролем и"
-echo "     методом шифрования, а также плагин True IMAP Tunnel с указанной"
-echo "     строкой настроек."
-echo "  3. Проверь статус службы на сервере:"
+echo "  2. На каждой клиентской машине настрой Shadowsocks-клиент со своим"
+echo "     профильным паролем (метод ${SS_METHOD}, порт ${SS_PORT}), а также"
+echo "     плагин True IMAP Tunnel с общей строкой настроек выше."
+echo "  3. Проверь статус служб на сервере:"
 echo "       journalctl -u imap-tunnel -n 20 --no-pager"
-echo "     и статус Shadowsocks:"
-echo "       systemctl status shadowsocks-libev --no-pager"
+echo "       journalctl -u ssserver -n 20 --no-pager"
 echo "  4. Если туннель не поднимается — проверь, что обе IMAP-папки"
 echo "     (folder_send/folder_recv) реально существуют в ящике и что"
 echo "     включён доступ по IMAP в настройках почты."
-echo "  5. Файл /root/imap-server.yaml содержит пароль от почты в открытом"
-echo "     виде — храни VPS так же аккуратно, как и учётку от почты."
+echo "  5. Файлы /root/imap-server.yaml и /etc/shadowsocks-rust/config.json"
+echo "     содержат секреты в открытом виде — храни VPS так же аккуратно,"
+echo "     как и учётку от почты."
+echo "  6. Чтобы добавить профиль позже, вручную допиши пользователя в"
+echo "     /etc/shadowsocks-rust/config.json (поле users) и выполни"
+echo "     'systemctl restart ssserver' — пересоздавать всё заново не нужно."
